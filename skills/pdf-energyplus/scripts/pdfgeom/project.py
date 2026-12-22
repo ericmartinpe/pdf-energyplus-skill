@@ -181,9 +181,12 @@ def validate(path: Path) -> dict:
     if not cmd:
         return {"ok": None, "error": "EnergyPlus not found: install it, add `--with pyenergyplus-lbnl==25.2.0` to `uv run`, or set PDF2EPJSON_ENERGYPLUS to energyplus(.exe)"}
     ep = json.loads(path.read_text(encoding="utf-8"))
-    for key in ("SimulationControl", "Timestep", "Site:Location", "SizingPeriod:DesignDay", "RunPeriod"):
+    for key in ("SimulationControl", "Timestep", "SizingPeriod:DesignDay", "RunPeriod"):
         ep.pop(key, None)
-    ep.update(json.loads(json.dumps(VALIDATION_OBJECTS)))
+    extra = json.loads(json.dumps(VALIDATION_OBJECTS))
+    if set(ep.get("Site:Location") or {}) - {"Site not set"}:
+        extra.pop("Site:Location")  # the file has its own site
+    ep.update(extra)
     with tempfile.TemporaryDirectory() as tmp:
         tmp_in = Path(tmp) / "validate.epJSON"
         tmp_in.write_text(json.dumps(ep), encoding="utf-8")

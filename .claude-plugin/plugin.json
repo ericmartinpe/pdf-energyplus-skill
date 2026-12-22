@@ -1,7 +1,7 @@
 {
   "name": "pdf-energyplus",
   "displayName": "EnergyPlus geometry from building plans",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Turns building-plan PDFs (vector or scanned) into EnergyPlus geometry (.epJSON): one zone per room, walls, floors, roofs, windows and doors with paired interzone surfaces, checked against the plans and confirmed by the user, plus a 3D viewer of the same surfaces.",
   "author": { "name": "EricMartin" },
   "homepage": "https://github.com/ericmartinpe/pdf-energyplus-skill",

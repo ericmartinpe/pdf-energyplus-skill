@@ -15,7 +15,8 @@ One file per project describes the building's geometry. `pdf2epjson.py` turns it
 {
   "schema": "pdf2epjson.building/1",
   "units": "ft",
-  "project": {"name": "...", "north_arrow_deg": 0},
+  "project": {"name": "...", "north_arrow_deg": 0,
+              "site": {"name": "Santa Rosa CA", "latitude": 38.42, "longitude": -122.70, "time_zone": -8, "elevation": 289.25}},
   "source": {...}, "levels": [...], "rooms": [...], "openings": [...],
   "foundation": {...}, "attic": {...},
   "frames": {...}, "grade": [...], "shading": [...],     // optional: skewed wings, sloping sites, overhangs
@@ -53,7 +54,7 @@ Any point in `rooms`, `openings`, `grade` or `shading` may be written `[u, v, "C
 ]
 ```
 
-- Draw the whole roof or deck outline and name the levels to cut out in `subtract_levels`; only the overhang is written, in convex pieces.
+- Draw the whole roof or deck outline and name the levels to cut out in `subtract_levels`; only the overhang is written, in convex pieces. The pieces share edges but must stay separate surfaces: EnergyPlus drops most of the shadow of a concave shade.
 - Written as `Shading:Building:Detailed`. `transmittance` (0 to 1, default 0) becomes a constant schedule.
 - Movable shutters and blinds aren't fixed geometry: leave them out and tell the user.
 
@@ -130,6 +131,13 @@ Each room becomes one EnergyPlus `Zone`, named by its `id`.
 - US window tags such as `4030` mean **width first**: 4'-0" wide × 3'-0" high.
 - Skylights need a room with a `cathedral` or `flat_roof` ceiling.
 - `product` is not needed. Every opening gets the placeholder construction of its kind.
+- **Close glazing is merged.** Windows and glass doors of one wall that are less than 1 ft apart, in any direction, become one opening: their bounding rectangle. The strips between them count as mullions.
+  - Opaque doors are never merged or covered.
+  - `merge_openings_within` (top level, plan units) changes the distance; `0` turns merging off.
+  - The merged opening is named after the shared part of the window ids (`SF2_1`, `SF2_transom` → `SF2`), so give the lites of one storefront a common prefix.
+  - If the glazing types differ, the merged opening gets the type with the larger area.
+  - `merged_openings` in the `check` and `export` output lists the members, the area before and after, and the area of each glazing type.
+- **Overlaps are errors.** Two openings that still overlap after merging stop the export.
 - `construction` (optional) keeps glazing types apart: `"construction": "GL2"` gives `PH window GL2`.
 
 ## foundation and attic
@@ -156,6 +164,7 @@ Each room becomes one EnergyPlus `Zone`, named by its `id`.
 
 | building.json | epJSON |
 |---|---|
+| `project.site` | `Site:Location`; a placeholder at 0, 0 with a note if it's missing |
 | `project.name`, `north_arrow_deg` | `Building` name and `north_axis` |
 | room | `Zone` (volume and floor area calculated by EnergyPlus) |
 | generated attic and crawlspace | `Zone` `attic`, `attic2`, …, `crawlspace` |
@@ -171,4 +180,4 @@ Surface names are the generated ids (`living_wall1`, `bed_slab1`, `attic_roof2`,
 
 Placeholder constructions are symmetric (gypsum, a no-mass core, gypsum; doors and glazing a single layer), so both sides of an interzone pair can use the same one. Their values only let the file simulate. Replace each `PH <category>` with a real construction, for example `PH wall_exterior`, `PH slab`, `PH ceiling_attic` or `PH window`.
 
-The epJSON has no `SimulationControl`, run periods, weather, ground temperatures, schedules, loads or HVAC. Add the ones your simulation needs.
+The epJSON has a one-day `RunPeriod` (January 1) and a `Timestep` of 4 per hour, so it runs with any weather file. Extend the run period for annual results. It has no `SimulationControl`, weather, ground temperatures, schedules, loads or HVAC. Add the ones your simulation needs.

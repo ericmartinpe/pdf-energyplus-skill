@@ -27,6 +27,10 @@ plans.pdf ──► takeoff (Claude reads the plans; tools calibrate, crop, meas
   - skewed wings, entered in their own grid coordinates;
   - a ground line along each wall, which splits it into outdoor and ground-contact parts;
   - roof overhangs, decks and canopies as `Shading:Building:Detailed`.
+- **Openings that stay attached.**
+  - every window and door lies exactly on its wall, including on skewed walls, so SketchUp-based editors can cut it in;
+  - windows and glass doors less than 1 ft apart on a wall are merged into one;
+  - the export stops if surfaces or openings overlap.
 - **The epJSON.**
   - one `Zone` per room, plus generated attic and crawlspace zones;
   - `BuildingSurface:Detailed` walls, floors, ceilings and roofs, set to outdoors, ground, or paired with the matching surface of the neighbouring zone; basement walls are split at grade;
@@ -34,7 +38,7 @@ plans.pdf ──► takeoff (Claude reads the plans; tools calibrate, crop, meas
   - the building's north axis from the plan's north arrow;
   - placeholder constructions named `PH <category>` (e.g. `PH wall_exterior`, `PH slab`, `PH window`), for you to replace.
 
-  It has no simulation settings, run periods, weather, ground temperatures, schedules, loads or HVAC. Add the ones your simulation needs.
+  It runs as it is with any weather file, for January 1 only: extend the run period for annual results. It has no weather, ground temperatures, schedules, loads or HVAC. Add the ones your simulation needs.
 - **Validation.** `export --validate` runs EnergyPlus on a temporary copy with a placeholder design day, so EnergyPlus checks enclosure, convexity, interzone pairs and window placement. The exported file is unchanged.
 - **IDF on request.** The model is always written as epJSON. When you save it, Claude asks whether you also want an IDF; `export --idf` (or `to-idf` later) converts the epJSON with your local EnergyPlus (`energyplus --convert-only`). EnergyPlus only converts files of its own version, so with `--idf` the file declares your installed version.
 
