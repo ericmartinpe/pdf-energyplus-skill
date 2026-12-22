@@ -15,7 +15,8 @@ One file per project describes the building's geometry. `pdf2epjson.py` turns it
 {
   "schema": "pdf2epjson.building/1",
   "units": "ft",
-  "project": {"name": "...", "north_arrow_deg": 0},
+  "project": {"name": "...", "north_arrow_deg": 0,
+              "site": {"name": "Santa Rosa CA", "latitude": 38.42, "longitude": -122.70, "time_zone": -8, "elevation": 289.25}},
   "source": {...}, "levels": [...], "rooms": [...], "openings": [...],
   "foundation": {...}, "attic": {...},
   "frames": {...}, "grade": [...], "shading": [...],     // optional: skewed wings, sloping sites, overhangs
@@ -163,6 +164,7 @@ Each room becomes one EnergyPlus `Zone`, named by its `id`.
 
 | building.json | epJSON |
 |---|---|
+| `project.site` | `Site:Location`; a placeholder at 0, 0 with a note if it's missing |
 | `project.name`, `north_arrow_deg` | `Building` name and `north_axis` |
 | room | `Zone` (volume and floor area calculated by EnergyPlus) |
 | generated attic and crawlspace | `Zone` `attic`, `attic2`, …, `crawlspace` |

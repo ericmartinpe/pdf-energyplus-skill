@@ -92,6 +92,8 @@ uv run scripts/pdf2epjson.py pdf-measure --calib-points "158.4,166;462.6,166" --
 
 `north_arrow_deg` is the clockwise angle of the arrow from the top of the sheet. If there is no arrow, **ask**; never assume. It becomes the epJSON `Building` north axis, so it sets the azimuth of every surface.
 
+**Site.** Fill in `project.site` from the title-block address: latitude, longitude (west is negative), standard-time offset from UTC, and the ground-floor elevation in plan units if the drawings give one. Two decimals of latitude and longitude are enough. If there is no address, ask.
+
 **Plan north or true north?** An arrow that points exactly up on every sheet is usually plan north. If the site plan or survey prints property-line bearings, compare a long line's bearing with its drawn angle: rotation = printed azimuth − drawn azimuth (clockwise from sheet-up). Real example: S 89°19'29" E (azimuth 90.7°) was drawn at 85.6°, so sheet-up faces 5.1° and `north_arrow_deg` is −5.1. Check two or three lines; they should agree. Tell the user which north you used.
 
 ## Commercial and sloping-site plans

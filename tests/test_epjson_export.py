@@ -146,3 +146,18 @@ def test_idf_without_energyplus(tmp_path, monkeypatch):
     monkeypatch.setattr(project.glob, "glob", lambda pattern: [])
     res = project.to_idf(ep_path)
     assert res["ok"] is None and "not found" in res["error"] and ep_path.exists()
+
+
+def test_site_location_is_always_written():
+    raw = box_building()
+    b = model.load(raw)
+    ep, notes = epjson.build(b, geometry.build(b))
+    assert list(ep["Site:Location"]) == ["Site not set"] and any("project.site" in n for n in notes)
+    raw["project"]["site"] = {"name": "Santa Rosa", "latitude": 38.42, "longitude": -122.7, "time_zone": -8,
+                              "elevation": 100}
+    raw["units"] = "ft"
+    b = model.load(raw)
+    assert b.site["elevation"] == pytest.approx(30.48)
+    raw["project"]["site"]["longitude"] = 122.7  # sign error
+    with pytest.raises(model.ModelError, match="longitude"):
+        model.load(raw)

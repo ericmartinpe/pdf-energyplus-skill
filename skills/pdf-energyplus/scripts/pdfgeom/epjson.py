@@ -1,6 +1,6 @@
 """Write the typed surfaces as a minimal EnergyPlus model in epJSON.
 
-Contents: Version, Building (north axis), GlobalGeometryRules, one Zone per room (plus generated
+Contents: Version, Site:Location, Building (north axis), GlobalGeometryRules, one Zone per room (plus generated
 attic / crawlspace zones), BuildingSurface:Detailed, FenestrationSurface:Detailed and one placeholder
 construction per surface category. No SimulationControl, weather, schedules, loads or HVAC: add the
 run periods you need (`validate` checks the geometry with a temporary design day).
@@ -220,12 +220,19 @@ def build(b: Building, geo: dict, version: str = "25.2") -> tuple[dict, list[str
         "Version": {"Version 1": {"version_identifier": version}},
         "Building": {_name(b.name): {"north_axis": round(float(b.plan_north_deg), 3), "terrain": "Suburbs",
                                      "solar_distribution": "FullExterior"}},
+        # always written: SketchUp-based editors report a missing Site:Location when they open the file
+        "Site:Location": {_name(b.site["name"]): {k: round(v, 4) for k, v in b.site.items() if k != "name"}}
+        if b.site else {"Site not set": {"latitude": 0.0, "longitude": 0.0, "time_zone": 0.0, "elevation": 0.0}},
         "GlobalGeometryRules": {"GlobalGeometryRules 1": {
             "starting_vertex_position": "UpperLeftCorner", "vertex_entry_direction": "Counterclockwise",
             "coordinate_system": "Relative"}},  # Relative: Building north_axis applies
         "Material": {}, "Material:NoMass": {}, "WindowMaterial:SimpleGlazingSystem": {}, "Construction": {},
         "Zone": {}, "BuildingSurface:Detailed": {}, "FenestrationSurface:Detailed": {},
     }
+
+    if not b.site:
+        notes.append("project.site is not set: Site:Location is a placeholder at latitude 0, longitude 0; set it before "
+                     "using design days or sun positions")
 
     def construction(category: str, kind: str, tag: str = "") -> str:
         name = _name(f"PH {category} {tag}".strip())

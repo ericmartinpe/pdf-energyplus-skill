@@ -88,6 +88,7 @@ class Building:
     grade: list[dict] = field(default_factory=list)  # [{"line": [(x, y)], "z": [z]}], m
     shading: list[dict] = field(default_factory=list)  # see building-schema.md, m
     merge_gap: float = 0.3048  # windows and glass doors closer than this on one wall become one, m
+    site: dict | None = None  # {"name", "latitude", "longitude", "time_zone", "elevation"}; elevation in m
 
     def level(self, lid: str) -> Level:
         return next(lv for lv in self.levels if lv.id == lid)
@@ -342,6 +343,22 @@ def load(path_or_dict) -> Building:
             continue
         shading.append(rec)
 
+    site = None
+    if proj.get("site"):
+        s = proj["site"]
+        try:
+            site = {"name": str(s.get("name") or proj.get("name") or "Site"),
+                    "latitude": float(s["latitude"]), "longitude": float(s["longitude"]),
+                    "time_zone": float(s["time_zone"]), "elevation": float(s.get("elevation", 0.0)) * k}
+            for key, lo, hi in (("latitude", -90, 90), ("longitude", -180, 180), ("time_zone", -12, 14)):
+                if not lo <= site[key] <= hi:
+                    errs.append(f"project.site.{key} must be between {lo} and {hi}")
+            if abs(site["longitude"] / 15 - site["time_zone"]) > 3:
+                errs.append("project.site: longitude and time_zone do not match (west longitudes and time zones west "
+                            "of Greenwich are negative)")
+        except (KeyError, TypeError, ValueError):
+            errs.append("project.site needs numeric latitude, longitude and time_zone (standard time, hours from UTC)")
+
     gap = raw.get("merge_openings_within")
     gap = 0.3048 if gap is None else float(gap) * k
     if gap < 0:
@@ -350,6 +367,6 @@ def load(path_or_dict) -> Building:
     if errs:
         raise ModelError(errs)
     b = Building(path, raw, units, proj.get("name", "project"), north, levels, rooms, openings, foundation, attic,
-                 warns, grade, shading, gap)
+                 warns, grade, shading, gap, site)
     return b
 
