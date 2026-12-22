@@ -183,7 +183,7 @@ def _near_misses(ep: dict) -> list[str]:
         for k, v in surfs:
             for p in v:
                 corners.setdefault(p, k)
-        done = set()
+        done, found = set(), []
         for k, v in surfs:
             for a, c in zip(v, v[1:] + v[:1]):
                 length = math.dist(a, c)
@@ -194,8 +194,10 @@ def _near_misses(ep: dict) -> list[str]:
                     d = math.dist(p, tuple(a[i] + t * (c[i] - a[i]) for i in range(3)))
                     if lo < d < hi and p not in done:
                         done.add(p)
-                        errs.append(f"zone {z}: a corner of {owner} is {1000 * d:.3f} mm off an edge of {k}; "
-                                    "they should touch exactly")
+                        found.append(f"zone {z}: a corner of {owner} is {1000 * d:.3f} mm off an edge of {k}; "
+                                     "they should touch exactly")
+        if found:
+            errs.append(found[0] + (f" (and {len(found) - 1} more in this zone)" if len(found) > 1 else ""))
     return errs
 
 
