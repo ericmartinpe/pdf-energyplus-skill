@@ -94,6 +94,31 @@ def _cmd_pdf_measure(a):
     sys.exit(0 if ok else 1)
 
 
+def _page_list(text: str) -> list[int]:
+    """"14,16,22-24" -> [14, 16, 22, 23, 24]"""
+    out = []
+    for part in text.split(","):
+        lo, _, hi = part.strip().partition("-")
+        out += range(int(lo), int(hi or lo) + 1)
+    return out
+
+
+def _cmd_pdf_align(a):
+    from pdfgeom import sheets
+
+    origin = tuple(v.strip() for v in a.origin.split(",")) if a.origin else None
+    if origin and len(origin) != 2:
+        raise SystemExit('--origin takes two crossing grid lines, e.g. "A,1"')
+    known = {}
+    for part in (a.known or "").split(","):
+        if part.strip():
+            label, _, value = part.partition("=")
+            known[label.strip()] = float(value)
+    rep = sheets.align(a.pdf, _page_list(a.pages), origin, a.units, a.units_per_pt, known)
+    print(json.dumps(rep, indent=2))
+    sys.exit(0 if rep["ok"] else 1)
+
+
 def _cmd_overlay(a):
     from pdfgeom import pdfkit
 
@@ -252,6 +277,15 @@ def main(argv=None):
     s.add_argument("--verify-points", help='"x1,y1;x2,y2" ends of a dimension in the OTHER axis')
     s.add_argument("--verify-length", help="its printed length; exit 1 if the two scales differ by more than 1 %%")
     s.set_defaults(fn=_cmd_pdf_measure)
+
+    s = sub.add_parser("pdf-align", help="calibrate several plan sheets at once on their column grid (vector PDFs)")
+    s.add_argument("pdf")
+    s.add_argument("--pages", required=True, help="plan sheets, e.g. 14,16,22-31")
+    s.add_argument("--origin", help='two crossing grid lines that become plan (0,0), e.g. "A,1"')
+    s.add_argument("--units", default="ft", choices=["ft", "m"])
+    s.add_argument("--units-per-pt", type=float, help="scale from pdf-measure, if no dimension strings match the grid")
+    s.add_argument("--known", help='plan coordinates of grid lines, for sheets with a grid of their own: "B=0,C=24,5=116.46"')
+    s.set_defaults(fn=_cmd_pdf_align)
 
     s = sub.add_parser("overlay", help="draw the model's rooms/openings over the plan page(s) for visual QA")
     s.add_argument("project", help="project folder or building.json")

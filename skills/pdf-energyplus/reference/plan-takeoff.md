@@ -57,6 +57,18 @@ uv run scripts/pdf2epjson.py pdf-measure --calib-points "158.4,166;462.6,166" --
 
 - Record the calibration in `source.calibrations` (page, level, origin_pt, units_per_pt) so `overlay` works.
 
+**Several sheets with a column grid (vector PDFs).** Let `pdf-align` calibrate them together. It reads the grid bubbles, takes the scale from the dimension strings between grid lines, and gives every sheet the same plan (0,0), also for skewed wings:
+
+```bash
+uv run scripts/pdf2epjson.py pdf-align plans.pdf --pages 14,16,22-31 --origin "A,1"
+```
+
+- Compare `grid` with the printed dimension strings before you use it. `labels_not_confirmed` holds lines seen only once and stray tags.
+- Copy `calibrations` into `source.calibrations` and add each page's `level`. `max_residual` should be well below 0.1 ft.
+- `bubbles_drawn_aside` lists bubbles that were moved to make room; their lines are elsewhere, so never read a position from those bubbles.
+- A sheet with a grid of its own (a podium below an apartment block, for example) is reported, not guessed. Give the plan coordinates of its lines with `--known`, from a sheet that shows both grids.
+- The command exits 1 if a sheet could not be placed. Without readable bubbles, use `pdf-measure` per sheet.
+
 ## 5. Build rooms from dimension chains
 
 1. Write down every overall and partial dimension chain as `source.dimension_chains`. Add `axis` and `level` on the overall ones.
@@ -100,7 +112,7 @@ uv run scripts/pdf2epjson.py pdf-measure --calib-points "158.4,166;462.6,166" --
 
 1. **Which building?** Sets often hold several. Use the site plan and sheet titles, and exclude the others.
 2. **Skewed wings.** `wall_directions` from `pdf-vectors` gives the angles. Define a `frames` entry per wing with its origin on a grid intersection.
-3. **Sheets are not registered.** The same grid sits at different page points on each level's sheet. Read two grid bubbles per sheet and give each its own `calibrations` origin.
+3. **Sheets are not registered.** The same grid sits at different page points on each level's sheet. Run `pdf-align` (section 4); on scans, read two grid bubbles per sheet and give each its own `calibrations` origin.
 4. **Zone by thermal block** if the user wants a simplified model. Put the edges on real partitions. Use the same outline on both levels where their faces are within about 0.5 ft, or the model fills with slivers. Keep real overhangs.
 5. **Ground line.** Read it from every elevation and section into `grade`. Retaining walls drawn with earth behind them in section are buried, even if no elevation shows them.
 6. **Storefronts.** Locate the tag on the elevation using the grid lines. Take sizes from the schedule and count vision glass only: exclude insulated metal panels, louvers and hollow-metal doors. Enter each lite, transom and glass door as drawn, with a common id prefix; the tool merges those less than 1 ft apart. Mark fritted or translucent bands with `construction`: their area is reported when they are merged into clear glazing. Glazing legends can contradict the finish schedule: tell the user.
@@ -130,6 +142,6 @@ uv run scripts/pdf2epjson.py overlay <project>                 # model drawn on 
 | Interior dimensions for exterior walls | Gross wall and floor areas low by 3–5% | Tile to the outside face; reconcile stated area |
 | Forgetting the band joist and floor framing on multi-storey houses | Wall area low | Levels use floor_to_floor |
 | Missing garage/house adjacency | The wall to the garage becomes an exterior wall or a room-to-room partition | Tile the garage as an unconditioned room |
-| Aligning two levels by page position | The upper floor is shifted by several feet | Give each sheet its own origin from the grid bubbles |
+| Aligning two levels by page position | The upper floor is shifted by several feet | Give each sheet its own origin from the grid bubbles (`pdf-align`) |
 | Assuming north is up | Every surface azimuth wrong | Read the arrow or ask |
 | Treating a vaulted room as a flat ceiling under the attic | Wrong roof, attic zone and room volume | Check sections for a ridge beam or rafter insulation |
