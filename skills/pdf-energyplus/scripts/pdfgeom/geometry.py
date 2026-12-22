@@ -188,6 +188,20 @@ def _wall_verts(p1, p2, z0, z1):
     return [(x1, y1, z1), (x1, y1, z0), (x2, y2, z0), (x2, y2, z1)]
 
 
+def _marks(seg: LineString, area) -> list[float]:
+    """Distances along seg where the outline of `area` crosses it or has a corner on it."""
+    line = area.boundary
+    corners = [Point(c) for part in getattr(line, "geoms", [line]) for c in part.coords]
+    hit = line.intersection(seg)
+    corners += [Point(c) for g in getattr(hit, "geoms", [hit]) if not g.is_empty for c in g.coords]
+    return [seg.project(p) for p in corners if seg.distance(p) < TOL]
+
+
+def _nearest(marks: list[float], t: float) -> float:
+    best = min(marks, key=lambda m: abs(m - t), default=t)
+    return best if abs(best - t) < 0.15 else t
+
+
 def _covered(seg: LineString, area) -> list[tuple[float, float]]:
     """Intervals (m along seg) where seg lies inside or on the boundary of `area` (a polygon union)."""
     if area is None or area.is_empty:
@@ -195,13 +209,15 @@ def _covered(seg: LineString, area) -> list[tuple[float, float]]:
     inter = seg.intersection(area.buffer(TOL, join_style="mitre"))
     out = []
     L = seg.length
+    marks = _marks(seg, area)
     for g in getattr(inter, "geoms", [inter]):
         if g.geom_type != "LineString" or g.length < 2 * TOL:
             continue
         t0, t1 = sorted(seg.project(Point(c)) for c in (g.coords[0], g.coords[-1]))
-        # the buffer overshoots interior ends by TOL; trim them back (segment ends stay exact)
-        t0 = t0 + TOL if t0 > TOL else 0.0
-        t1 = t1 - TOL if t1 < L - TOL else L
+        # the buffer overshoots interior ends (by TOL, or more where the outline crosses at a skew); put them on
+        # the point where the outline really meets the segment (segment ends stay exact)
+        t0 = _nearest(marks, t0 + TOL) if t0 > TOL else 0.0
+        t1 = _nearest(marks, t1 - TOL) if t1 < L - TOL else L
         if t1 - t0 > TOL:
             out.append((t0, t1))
     return _merge(out)
@@ -257,7 +273,7 @@ def _grade_breaks(p1, p2, grade) -> list[tuple[float, float, float, float]]:
                 continue
             if ta > tc:
                 ta, tc, za, zc = tc, ta, zc, za
-            lo, hi = max(0.0, ta), min(L, tc)
+            lo, hi = 0.0 if ta < TOL else ta, L if tc > L - TOL else tc  # near a corner means on the corner
             if hi - lo > TOL:
                 z = lambda t: za + (zc - za) * (t - ta) / (tc - ta)  # noqa: B023,E731
                 out.append((lo, hi, z(lo), z(hi)))

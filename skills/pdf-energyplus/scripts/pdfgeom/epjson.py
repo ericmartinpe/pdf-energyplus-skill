@@ -165,6 +165,36 @@ def audit(ep: dict) -> list[str]:
             ar = flat(fa[0], fa).intersection(flat(fc[0], fa)).area
             if ar > 1e-3:
                 errs.append(f"surfaces {a} and {c} overlap by {ar:.3f} m2 in one plane")
+    return errs + _near_misses(ep)
+
+
+def _near_misses(ep: dict) -> list[str]:
+    """Corners of one zone that almost touch another corner or edge of the zone. SketchUp joins points within
+    0.0254 mm; just beyond that it keeps both and cuts a sliver off the surface ("A surface was subdivided")."""
+    lo, hi = 1.5e-5, 1e-3
+    zones: dict[str, list] = {}
+    for k, s in ep.get("BuildingSurface:Detailed", {}).items():
+        zones.setdefault(s["zone_name"], []).append(
+            (k, [(p["vertex_x_coordinate"], p["vertex_y_coordinate"], p["vertex_z_coordinate"]) for p in s["vertices"]]))
+    errs = []
+    for z, surfs in zones.items():
+        corners: dict[tuple, str] = {}
+        for k, v in surfs:
+            for p in v:
+                corners.setdefault(p, k)
+        done = set()
+        for k, v in surfs:
+            for a, c in zip(v, v[1:] + v[:1]):
+                length = math.dist(a, c)
+                if length < 1e-6:
+                    continue
+                for p, owner in corners.items():
+                    t = max(0.0, min(1.0, sum((p[i] - a[i]) * (c[i] - a[i]) for i in range(3)) / length ** 2))
+                    d = math.dist(p, tuple(a[i] + t * (c[i] - a[i]) for i in range(3)))
+                    if lo < d < hi and p not in done:
+                        done.add(p)
+                        errs.append(f"zone {z}: a corner of {owner} is {1000 * d:.3f} mm off an edge of {k}; "
+                                    "they should touch exactly")
     return errs
 
 

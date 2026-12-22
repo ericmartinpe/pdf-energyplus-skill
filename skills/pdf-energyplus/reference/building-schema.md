@@ -106,6 +106,7 @@ Each room becomes one EnergyPlus `Zone`, named by its `id`.
 ```
 
 - **Tile the footprint.** Rooms on a level must not overlap and should leave no gaps.
+- **Shared corners are welded.** Corners within 2 mm of another room's corner or wall line, on any level, are moved to touch it exactly.
   - Draw exterior edges on the **outside face of the exterior walls**, which matches the plan's overall dimensions and the stated gross areas.
   - Draw shared edges on partition centrelines.
   - Coincident edges are detected automatically and become interzone surface pairs.
