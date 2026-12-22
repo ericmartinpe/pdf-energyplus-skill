@@ -138,6 +138,7 @@ Each room becomes one EnergyPlus `Zone`, named by its `id`.
   - If the glazing types differ, the merged opening gets the type with the larger area.
   - `merged_openings` in the `check` and `export` output lists the members, the area before and after, and the area of each glazing type.
 - **Overlaps are errors.** Two openings that still overlap after merging stop the export.
+- `angle_deg` (optional, skylights) turns a skylight counter-clockwise from the plan x axis, for wings that are not square to the sheet.
 - `construction` (optional) keeps glazing types apart: `"construction": "GL2"` gives `PH window GL2`.
 
 ## foundation and attic

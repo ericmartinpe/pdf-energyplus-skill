@@ -690,7 +690,10 @@ def build(b: Building) -> dict:
             cx, cy = (o.at if o.at else (c.x, c.y))
             z = host.vertices[0][2] + 0.001
             hw, hh = o.width / 2, o.height / 2
-            verts = [(cx - hw, cy - hh, z), (cx + hw, cy - hh, z), (cx + hw, cy + hh, z), (cx - hw, cy + hh, z)]
+            rot = math.radians(float(o.raw.get("angle_deg") or 0.0))  # skylights square to a skewed wing
+            co, si = math.cos(rot), math.sin(rot)
+            verts = [(cx + dx * co - dy * si, cy + dx * si + dy * co, z)
+                     for dx, dy in ((-hw, -hh), (hw, -hh), (hw, hh), (-hw, hh))]
             sk = add(id=o.id, zone=r.id, room=r.id, level=r.level, kind="skylight", category="skylight",
                      boundary=host.boundary, adjacent_zone=None, vertices=verts, azimuth=None, tilt=0.0,
                      parent=host.id, label=o.label)
