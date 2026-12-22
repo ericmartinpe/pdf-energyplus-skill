@@ -38,6 +38,7 @@ NOT_HEAT_TRANSFER = OPENINGS + ("shading",)
 PLACEHOLDER_RSI = {"wall": 2.5, "roof": 4.0, "ceiling": 4.0, "floor": 2.0, "ground": 1.0, "interior": 0.3}
 PLACEHOLDER_GLAZING = {"u_factor": 2.0, "solar_heat_gain_coefficient": 0.4}
 PLACEHOLDER_DOOR_RSI = 0.5
+PLACEHOLDER_OPEN_RSI = 0.05
 PLACEHOLDER_GYPSUM = ("PH gypsum 13mm", {"roughness": "Smooth", "thickness": 0.0127, "conductivity": 0.16,
                                          "density": 800.0, "specific_heat": 1090.0, "thermal_absorptance": 0.9,
                                          "solar_absorptance": 0.5, "visible_absorptance": 0.5})
@@ -310,6 +311,9 @@ def build(b: Building, geo: dict, version: str = "25.2") -> tuple[dict, list[str
             ep["Construction"][name] = {"outside_layer": name + " glazing"}
         elif kind == "door":
             ep["Material:NoMass"][name + " layer"] = _nomass(PLACEHOLDER_DOOR_RSI)
+            ep["Construction"][name] = {"outside_layer": name + " layer"}
+        elif category == "open_boundary":  # cut through one open room: no real wall, so no mass and little resistance
+            ep["Material:NoMass"][name + " layer"] = _nomass(PLACEHOLDER_OPEN_RSI)
             ep["Construction"][name] = {"outside_layer": name + " layer"}
         else:
             # gypsum | no-mass core | gypsum: some thermal mass, and the same layers read from either side

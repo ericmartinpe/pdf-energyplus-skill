@@ -46,6 +46,7 @@ Each step has a gate. Don't pass a gate without meeting it.
    - No EnergyPlus installed? Use the pip build: `uv run --with pyenergyplus-lbnl==25.2.0 scripts/pdf2epjson.py export P --validate`.
    - The export stops if an opening is off the plane or outside the outline of its base surface, if openings overlap, if two surfaces overlap in one plane, or if corners that should touch are a hair apart (SketchUp then subdivides the surface). Fix the takeoff; don't edit the epJSON by hand.
    - Read `merged_openings` and tell the user which windows and glass doors were combined, how the glazed area changed, and any glazing types that were mixed.
+   - Tell the user which rooms were split because they are not convex (`qa_warnings`), and that the cuts have the placeholder `PH open_boundary`. `sketchup_warnings` lists walls that SketchUp would still subdivide.
    - Read `notes`: openings raised above grade, partitions left adiabatic, ceilings raised to the floor above.
    - If `idf.ok` is not true, give the user the `error`: usually EnergyPlus isn't installed or found. The `.epJSON` is still valid. If the user asks for an IDF later, run `to-idf out/<project>.epJSON`.
 5. **Deliver**: give the user:

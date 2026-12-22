@@ -604,8 +604,10 @@ def build(b: Building) -> dict:
                     continue
                 for a, c in _intervals(seg, polys[o.id]):
                     m = (a + c) / 2
-                    probe = Point(p1[0] + dx * m + dy * 0.05, p1[1] + dy * m - dx * 0.05)
-                    if polys[o.id].contains(probe):
+                    probe, far = (Point(p1[0] + dx * m + dy * d, p1[1] + dy * m - dx * d) for d in (0.005, 0.05))
+                    # `far` bridges small drawing gaps, but in a narrow corner it can lie in the next room but one
+                    if polys[o.id].contains(probe) or (polys[o.id].contains(far) and not any(
+                            polys[n.id].contains(probe) for n in by_level[r.level] if n.id != r.id)):
                         shared.append((a, c, o))
             pieces = [(a, c, o) for a, c, o in shared] + [(a, c, None) for a, c in
                                                             _complement([(a, c) for a, c, _ in shared], L)]
@@ -638,7 +640,9 @@ def build(b: Building) -> dict:
                     if cat == "wall_basement":
                         s.depth_below_grade = min(height, max(0.0, -lv.elevation))
                 elif r.conditioned == o.conditioned:
-                    add(category="wall_interior", boundary="adiabatic", adjacent_zone=o.id, **common)
+                    same_room = r.split_of is not None and r.split_of == o.split_of
+                    add(category="open_boundary" if same_room else "wall_interior", boundary="adiabatic",
+                        adjacent_zone=o.id, **common)
                 elif not r.conditioned:
                     continue  # the conditioned room's wall is mirrored into this zone below
                 else:

@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .units import LENGTH
+from .zoning import split_rooms
 
 SCHEMA = "pdf2epjson.building/1"
 RESERVED_ID = re.compile(r"^(attic\d*|crawlspace)$", re.I)  # generated zone names
@@ -56,6 +57,7 @@ class Room:
     raw: dict = field(default_factory=dict)
     floor_elevation: float | None = None  # m, overrides the level elevation (e.g. garage slab)
     raw_polygon: list = field(default_factory=list)  # m, vertex order as written in building.json
+    split_of: str | None = None  # id in building.json, when this room is one part of a split room
 
 
 @dataclass
@@ -420,6 +422,11 @@ def load(path_or_dict) -> Building:
 
     if errs:
         raise ModelError(errs)
+    rooms = split_rooms(rooms, openings, raw.get("split_zones"), k, warns)
+    ids = [r.id for r in rooms]
+    if len(set(ids)) < len(ids):
+        raise ModelError([f"room id '{i}' is needed for a part of a split room; rename it"
+                          for i in sorted({i for i in ids if ids.count(i) > 1})])
     b = Building(path, raw, units, proj.get("name", "project"), north, levels, rooms, openings, foundation, attic,
                  warns, grade, shading, gap, site)
     return b
