@@ -1,4 +1,4 @@
-"""Line up plan sheets on their column grid (vector PDFs only).
+"""Line up plan sheets on their column grid and find the glazing drawn on them (vector PDFs only).
 
 Every level is usually drawn at its own place on its sheet, and long buildings are split over two sheets per level.
 The grid bubbles are the only thing the sheets share, so they give each sheet its calibration. A grid line is kept
@@ -376,3 +376,197 @@ def align(pdf_path: str, pages: list[int], origin: tuple[str, str] | None = None
             "calibrations": [cal[p] for p in pages if p in cal], "warnings": warnings,
             "next": "compare `grid` with the printed dimension strings, copy `calibrations` into source.calibrations and "
                     "add each page's level"}
+
+
+# ---------------------------------------------------------------- glazing
+
+def _plan(x, y, cal):
+    s = float(cal["units_per_pt"])
+    return (x - cal["origin_pt"][0]) * s, (cal["origin_pt"][1] - y) * s
+
+
+def _rel(line: dict, x: float, y: float) -> tuple[float, float]:
+    """Position of a point relative to the centre of a line: (along it, across it)."""
+    t = math.radians(line["ang"])
+    dx, dy = x - line["x"], y - line["y"]
+    return dx * math.cos(t) + dy * math.sin(t), -dx * math.sin(t) + dy * math.cos(t)
+
+
+def _pairs(vec: dict, gap: tuple[float, float], min_len: float, widths=None, box=None, slack: float = 0.7) -> list[dict]:
+    """Parallel lines of the same extent, `gap` points apart, as their centre line: [{x, y, ang, len, gap, w}]."""
+    cells: dict[tuple[int, int], list] = {}
+    reach = max(2.0, gap[1])
+    lines = []
+    for ln in vec["lines"]:
+        if ln["len"] < min_len or (widths and not any(abs(ln["w"] - w) < 0.05 for w in widths)):
+            continue
+        if box and not (box[0] <= min(ln["x0"], ln["x1"]) and max(ln["x0"], ln["x1"]) <= box[2]
+                        and box[1] <= min(ln["y0"], ln["y1"]) and max(ln["y0"], ln["y1"]) <= box[3]):
+            continue
+        q = {"x": (ln["x0"] + ln["x1"]) / 2, "y": (ln["y0"] + ln["y1"]) / 2, "len": ln["len"], "w": ln["w"],
+             "ang": math.degrees(math.atan2(ln["y1"] - ln["y0"], ln["x1"] - ln["x0"])) % 180}
+        cells.setdefault((int(q["x"] // reach), int(q["y"] // reach)), []).append(len(lines))
+        lines.append(q)
+    out = []
+    for i, a in enumerate(lines):  # same extent means the centres are as close as the lines
+        cx, cy = int(a["x"] // reach), int(a["y"] // reach)
+        for j in (j for dx in (-1, 0, 1) for dy in (-1, 0, 1) for j in cells.get((cx + dx, cy + dy), ()) if j > i):
+            b = lines[j]
+            if not _parallel(a["ang"], b["ang"], 0.8) or abs(a["w"] - b["w"]) > 0.05 or abs(a["len"] - b["len"]) > 2 * slack:
+                continue
+            along, across = _rel(a, b["x"], b["y"])
+            if gap[0] <= abs(across) <= gap[1] and abs(along) < slack:
+                out.append({**a, "x": (a["x"] + b["x"]) / 2, "y": (a["y"] + b["y"]) / 2, "len": min(a["len"], b["len"]),
+                            "gap": abs(across)})
+    return out
+
+
+def _joined(lites: list[dict], reach: float, offset: float = 1.2) -> list[dict]:
+    """Lites in one line, up to `reach` points apart, as one run."""
+    runs: list[dict] = []
+    for q in sorted(lites, key=lambda q: (round(q["ang"]), round(q["x"]), q["y"])):
+        for r in runs:
+            along, across = _rel(r, q["x"], q["y"])
+            if _parallel(r["ang"], q["ang"], 1.0) and abs(across) < offset and abs(along) <= (r["len"] + q["len"]) / 2 + reach:
+                lo = min(-r["len"] / 2, along - q["len"] / 2)
+                hi = max(r["len"] / 2, along + q["len"] / 2)
+                t = math.radians(r["ang"])
+                r.update(x=r["x"] + (lo + hi) / 2 * math.cos(t), y=r["y"] + (lo + hi) / 2 * math.sin(t), len=hi - lo,
+                         n=r["n"] + q.get("n", 1))
+                break
+        else:
+            runs.append({**q, "n": q.get("n", 1)})
+    return runs if len(runs) == len(lites) else _joined(runs, reach, offset)
+
+
+def learn_glass(vec: dict, box) -> dict:
+    """How this set draws glass, from a crop around one window: the closest pair of parallel lines in it (the outlines
+    of frame and wall opening are farther apart), and how far the frame reaches beyond the glass."""
+    found = _pairs(vec, (0.15, 14.0), 4.0, box=box)
+    if not found:
+        raise ValueError(f"no pair of parallel lines in the sample box {list(box)}; crop tightly around one plain window")
+    longest = max(q["len"] for q in found)
+    good = [q for q in found if q["len"] > 0.25 * longest]
+    best = min(good, key=lambda q: (round(q["gap"], 1), -q["len"]))
+    run = max(_joined([q for q in good if abs(q["gap"] - best["gap"]) < 0.1 and abs(q["w"] - best["w"]) < 0.05], 6.0),
+              key=lambda r: r["len"])
+    frame = 0.0
+    for q in good:
+        more = (q["len"] - run["len"]) / 2
+        if _parallel(q["ang"], run["ang"]) and abs(_rel(run, q["x"], q["y"])[0]) < 2 and more < 0.2 * run["len"]:
+            frame = max(frame, more)
+    return {"gap_pt": round(best["gap"], 2), "stroke_pt": best["w"], "frame_pt": round(frame, 2),
+            "sample_width_pt": round(run["len"] + 2 * frame, 1)}
+
+
+def glazing(vec: dict, cal: dict, signs: list[dict], min_width: float, mullion: float) -> list[dict]:
+    """Glazing runs of a page in plan units: [{at, width, angle_deg, lites}]. Lites up to `mullion` apart are one run."""
+    s = float(cal["units_per_pt"])
+    runs = []
+    for sign in signs:
+        tol, grow = max(0.2, 0.25 * sign["gap_pt"]), 2 * float(sign.get("frame_pt") or 0.0)
+        lites = _pairs(vec, (sign["gap_pt"] - tol, sign["gap_pt"] + tol), 5.0, widths=[sign["stroke_pt"]])
+        lites = list({(round(q["ang"]), round(q["x"], 1), round(q["y"], 1), round(q["len"], 1)): q for q in lites}.values())
+        runs += [{**r, "len": r["len"] + grow} for r in _joined(lites, mullion / s)]
+    runs = [r for r in runs if r["len"] * s >= min_width]
+    single: list[dict] = []
+    for r in sorted(runs, key=lambda r: -r["len"]):  # louvres and double lines: one opening through the wall, not several
+        for q in single:
+            along, across = _rel(q, r["x"], r["y"])
+            if _parallel(r["ang"], q["ang"], 1.0) and abs(across) * s < min_width and abs(along) + r["len"] / 2 <= q["len"] / 2 + 2:
+                break
+        else:
+            single.append(r)
+    out = []
+    for r in single:
+        x, y = _plan(r["x"], r["y"], cal)
+        out.append({"at": [round(x, 2), round(y, 2)], "width": round(r["len"] * s, 2),
+                    "angle_deg": round(-r["ang"] % 180, 1) % 180, "lites": r["n"]})
+    return sorted(out, key=lambda r: (r["angle_deg"], r["at"]))
+
+
+def windows(pdf_path: str, cals: list[dict], samples: list[tuple[int, tuple]] = (), signs: list[dict] = (),
+            units: str = "ft", building=None, _vectors=None) -> dict:
+    """Find the glazing on calibrated sheets. With `building` (a loaded model), keep only glazing on exterior walls,
+    name the room it belongs to and compare it with the openings already entered.
+
+    samples: (page, crop box) around one window of each kind the set draws differently (window, storefront, ...).
+    """
+    unit = 1.0 if units == "ft" else 0.3048
+    vecs = dict(_vectors or {})
+
+    def get(p):
+        if p not in vecs:
+            vecs[p] = vectors(pdf_path, p, min_len=2.0)
+        return vecs[p]
+
+    signs = [*signs, *(learn_glass(get(p), box) for p, box in samples)]
+    if not signs:
+        raise ValueError("give --sample PAGE:x0,y0,x1,y1 around one window, or --gap and --stroke")
+    out: dict = {"glass_is_drawn_as": signs, "units": units, "pages": []}
+    for cal in cals:
+        runs = glazing(get(cal["page"]), cal, signs, unit, 0.6 * unit)
+        rec = {"page": cal["page"], "level": cal.get("level"), "glazing": runs}
+        if building is not None and cal.get("level"):
+            rec.update(_compare(runs, cal, building, unit, get(cal["page"])))
+        out["pages"].append(rec)
+    for rec in out["pages"]:  # a window cut by the edge of one sheet is whole on the next one
+        fine = {i for q in out["pages"] if q["level"] == rec["level"] for i in q.get("_agree", ())}
+        if "_agree" in rec:
+            rec["width_differs"] = [q for q in rec["width_differs"] if q["opening"] not in fine]
+            rec["openings_without_drawn_glass"] = [i for i in rec["openings_without_drawn_glass"] if i not in fine]
+    for rec in out["pages"]:
+        rec.pop("_agree", None)
+    return out
+
+
+def _compare(runs, cal, b, unit, vec) -> dict:
+    from shapely.geometry import LineString, Point, Polygon
+    from shapely.ops import unary_union
+
+    k = 0.3048 if unit == 1.0 else 1.0  # plan units -> m
+    rooms = [(r, Polygon(r.polygon)) for r in b.rooms if r.level == cal["level"]]
+    if not rooms:
+        return {"note": f"no rooms on level {cal['level']} yet"}
+    skin = unary_union([p.buffer(0.02) for _, p in rooms]).buffer(-0.02).boundary
+    kept = []
+    for r in runs:
+        p = Point(r["at"][0] * k, r["at"][1] * k)
+        t = math.radians(r["angle_deg"])
+        h = r["width"] * k / 2
+        span = LineString([(p.x - h * math.cos(t), p.y - h * math.sin(t)), (p.x + h * math.cos(t), p.y + h * math.sin(t))])
+        if max(skin.distance(Point(c)) for c in (*span.coords, (p.x, p.y))) > 0.45:
+            continue  # shower doors, furniture and interior glass are not on the outer wall
+        room = min(rooms, key=lambda q: (round(q[1].exterior.distance(p), 2), q[1].distance(p)))[0]
+        kept.append((r, room, span))
+    ids = {r.id for r, _ in rooms}
+    ops = [o for o in b.openings if o.room in ids and o.kind in ("window", "glass_door") and o.at]
+    missing, sizes, spans, shared = [], [], {}, set()
+    for r, room, span in kept:
+        r["room"] = room.split_of or room.id
+        t = math.radians(r["angle_deg"])
+        found = []
+        for o in ops:  # an entered opening covers every pane drawn along it, e.g. the sidelights of a storefront door
+            dx, dy = span.centroid.x - o.at[0], span.centroid.y - o.at[1]
+            along, across = dx * math.cos(t) + dy * math.sin(t), abs(dy * math.cos(t) - dx * math.sin(t))
+            half = r["width"] * k / 2
+            if across < 0.45 and abs(along) < max(o.width / 2, half) + 0.05:
+                found.append(o.id)
+                lo, hi = spans.get(o.id, (math.inf, -math.inf))
+                spans[o.id] = min(lo, along - half), max(hi, along + half)
+        if not found:
+            missing.append(r)
+        if len(found) > 1:  # one long run entered as several openings (a wall between two rooms behind it)
+            shared |= set(found)
+    for o in ops:
+        if o.id in spans and o.id not in shared:
+            drawn_w = (spans[o.id][1] - spans[o.id][0]) / k
+            if abs(o.width / k - drawn_w) > max(0.12 * drawn_w, 0.7 * unit):
+                sizes.append({"opening": o.id, "entered": round(o.width / k, 2), "drawn": round(drawn_w, 2)})
+    # a sheet may show only part of the level: report openings only where the sheet has line work around them
+    pts = [_plan((ln["x0"] + ln["x1"]) / 2, (ln["y0"] + ln["y1"]) / 2, cal) for ln in vec["lines"] if ln["w"] > 0.7]
+    cells = Counter((int(x // (6 * unit)), int(y // (6 * unit))) for x, y in pts)
+    drawn = lambda o: cells[(int(o.at[0] / k // (6 * unit)), int(o.at[1] / k // (6 * unit)))] > 3  # noqa: E731
+    extra = [o.id for o in ops if o.id not in spans and drawn(o)]
+    return {"glazing": [r for r, _, _ in kept], "not_in_building": missing, "width_differs": sizes,
+            "openings_without_drawn_glass": extra, "_agree": set(spans) - {q["opening"] for q in sizes}}

@@ -92,6 +92,19 @@ uv run scripts/pdf2epjson.py pdf-align plans.pdf --pages 14,16,22-31 --origin "A
   - openings in unconditioned rooms (garage windows, overhead door): include them, because they set the garage temperature.
 - Check glazing totals against any stated glazing area.
 
+**Finding the glazing on vector plans.** Once the sheets are calibrated and the rooms are in, point at one window and let `pdf-windows` find the rest:
+
+```bash
+uv run scripts/pdf2epjson.py pdf-render plans.pdf --page 28 --crop 2050,1600,2200,1700 --grid 10 --out w.png   # find one plain window
+uv run scripts/pdf2epjson.py pdf-windows <project> --sample 28:2105,1645,2158,1659
+```
+
+- It learns the spacing and line width of the glass lines from the sample. Sets often draw windows, storefronts and glass doors differently: repeat `--sample` for each. If the learnt spacing looks wrong (frame or wall lines), crop tighter.
+- `not_in_building`: glazing on an exterior wall with no opening entered: position, width and room. Look at each one on the plan. Guard rails, slab edges and casework against the wall can look like glass.
+- `width_differs` and `openings_without_drawn_glass`: check these against the plan and the schedule. Doors drawn open are normal here.
+- It gives position and width only. Heights, sills and what is really glass still come from schedules and elevations.
+- Run it again at the end of the takeoff: it is an independent check that no window was forgotten.
+
 ## 7. Heights, floors, roof
 
 - **Ceiling heights** come from sections or notes; the typical US default is 8'-0". Check for vaulted areas: a ridge beam plus insulation along the rafters means `cathedral`.
@@ -143,5 +156,6 @@ uv run scripts/pdf2epjson.py overlay <project>                 # model drawn on 
 | Forgetting the band joist and floor framing on multi-storey houses | Wall area low | Levels use floor_to_floor |
 | Missing garage/house adjacency | The wall to the garage becomes an exterior wall or a room-to-room partition | Tile the garage as an unconditioned room |
 | Aligning two levels by page position | The upper floor is shifted by several feet | Give each sheet its own origin from the grid bubbles (`pdf-align`) |
+| Copying a typical floor's windows to the top floor | Windows missing or extra where the floors differ | Run `pdf-windows` on every level's sheet |
 | Assuming north is up | Every surface azimuth wrong | Read the arrow or ask |
 | Treating a vaulted room as a flat ceiling under the attic | Wrong roof, attic zone and room volume | Check sections for a ridge beam or rafter insulation |

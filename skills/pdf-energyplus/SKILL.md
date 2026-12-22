@@ -31,7 +31,8 @@ Each step has a gate. Don't pass a gate without meeting it.
 2. **Takeoff**: follow `reference/plan-takeoff.md`. Write `building.json` (`reference/building-schema.md`):
    - calibrate on dimension strings with a second-axis check (never the printed scale); for several vector sheets with a column grid, use `pdf-align`;
    - tile rooms;
-   - record dimension chains, stated areas and a `src` for every room and opening.
+   - record dimension chains, stated areas and a `src` for every room and opening;
+   - on vector plans, run `pdf-windows` and explain or enter every item in `not_in_building`.
 3. **Geometry QA**:
    - Run `check` and fix every error.
    - Run `overlay` and look at the PNGs yourself.
@@ -79,6 +80,7 @@ Each step has a gate. Don't pass a gate without meeting it.
 | `pdf-vectors F --page N --out json` | Vector lines with their angle, positioned words, and `wall_directions`: skewed wings show up as angles other than 0/90 |
 | `pdf-measure --calib-points ... --calib-length 48ft --verify-points ... --verify-length 36ft --origin ... --points ...` | Calibration with a second-axis check; page points → plan coordinates |
 | `pdf-align F --pages 14,16,22-31 --origin "A,1"` | Calibrate several plan sheets at once on their column grid (vector PDFs) |
+| `pdf-windows P --sample PAGE:x0,y0,x1,y1` | Find the glazing drawn on the calibrated plans; report windows missing from `building.json` |
 | `check P`, `overlay P`, `preview-png P` | QA gates, model drawn over the plans, 3D views from four corners and top-view PNGs |
 | `export P [--out F] [--version 25.2\|auto] [--validate] [--idf] [--force]` | Write the `.epJSON` and 3D viewer; `--idf` also saves an `.idf` |
 | `validate F.epJSON` | Run EnergyPlus on a copy and report severe errors and warnings |

@@ -67,7 +67,7 @@ The skill's command-line tools (`uv run scripts/pdf2epjson.py <command>`, `-h` f
 | Command | Purpose |
 |---|---|
 | `init` | New project from a PDF: classify pages, render them, write a starter `building.json` |
-| `pdf-align` | Calibrate several sheets at once on their column grid (vector PDFs) |
+| `pdf-align`, `pdf-windows` | Calibrate several sheets at once on their column grid; find the glazing drawn on the plans and compare it with the model (vector PDFs) |
 | `pdf-info`, `pdf-render`, `pdf-profile`, `pdf-vectors`, `pdf-measure` | Classify pages; gridded crops; find lines on scans; vector geometry and text; calibration with a second-axis check |
 | `check`, `overlay`, `preview-png` | QA gates, model drawn over the plans, 3D and top-view PNGs |
 | `export [--validate] [--idf] [--version 25.2\|auto]` | Write the `.epJSON` and `model3d.html`; `--idf` also saves an `.idf` |

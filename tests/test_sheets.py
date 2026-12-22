@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from pdfgeom import sheets
+from pdfgeom import model, pdfkit, sheets
 
 CLI = Path(__file__).parents[1] / "skills" / "pdf-energyplus" / "scripts" / "pdf2epjson.py"
 W, H, S = 1300, 1000, 9.0  # page size and points per foot
@@ -141,8 +141,63 @@ def test_no_dimension_strings_means_no_guess_about_the_scale(plans):
     assert sheets.align(plans, [3], units_per_pt=1 / S)["ok"]
 
 
-def test_align_command(plans):
+def _sample(page=1, x=12, y=0, half=3.4):
+    ox, oy = ORIGIN[page]
+    return page, (ox + (x - half) * S, oy - y * S - 5, ox + (x + half) * S, oy - y * S + 5)
+
+
+def test_glass_is_learnt_from_one_window(plans):
+    page, box = _sample()
+    g = sheets.learn_glass(pdfkit.vectors(plans, page, min_len=2.0), box)
+    assert g["gap_pt"] == pytest.approx(0.5, abs=0.05)
+    assert g["stroke_pt"] == pytest.approx(0.8, abs=0.05)
+    assert g["sample_width_pt"] == pytest.approx(6 * S, abs=0.5)
+
+
+def test_an_empty_sample_is_an_error(plans):
+    with pytest.raises(ValueError, match="sample box"):
+        sheets.learn_glass(pdfkit.vectors(plans, 1, min_len=2.0), (5, 5, 20, 20))
+
+
+def test_windows_are_found_on_the_plan(plans):
+    cal = {"page": 2, "origin_pt": ORIGIN[2], "units_per_pt": 1 / S}
+    runs = sheets.windows(plans, [cal], samples=[_sample()])["pages"][0]["glazing"]
+    found = {(round(r["at"][0]), round(r["at"][1]), round(r["width"]), round(r["angle_deg"])) for r in runs}
+    assert set(WINDOWS) <= found and (32, 20, 4, 0) in found  # without a model the shower screen is listed too
+
+
+def _project(tmp_path, plans):
+    raw = {
+        "schema": "pdf2epjson.building/1", "units": "ft", "foundation": {"type": "slab"}, "project": {"name": "Grid"},
+        "source": {"pdf": plans, "calibrations": [{"page": 2, "level": "L1", "origin_pt": ORIGIN[2], "units_per_pt": 1 / S}]},
+        "levels": [{"id": "L1", "elevation": 0, "ceiling_height": 9}],
+        "rooms": [{"id": "West", "level": "L1", "type": "office", "polygon": [[0, 0], [30, 0], [30, 44], [0, 44]],
+                   "ceiling": "flat_roof", "floor": "slab"},
+                  {"id": "East", "level": "L1", "type": "office", "polygon": [[30, 0], [72, 0], [72, 44], [30, 44]],
+                   "ceiling": "flat_roof", "floor": "slab"}],
+        "openings": [{"id": "ok", "room": "West", "kind": "window", "at": [12, 0], "width": 6, "height": 4, "sill": 3},
+                     {"id": "narrow", "room": "East", "kind": "window", "at": [36, 0], "width": 4, "height": 4, "sill": 3}],
+    }
+    (tmp_path / "building.json").write_text(json.dumps(raw), encoding="utf-8")
+    return tmp_path
+
+
+def test_glazing_is_compared_with_the_model(tmp_path, plans):
+    b = model.load(_project(tmp_path, plans) / "building.json")
+    p = sheets.windows(plans, b.raw["source"]["calibrations"], samples=[_sample()], building=b)["pages"][0]
+    assert {(r["room"], round(r["width"])) for r in p["not_in_building"]} == {("East", 6), ("West", 5)}
+    assert p["width_differs"] == [{"opening": "narrow", "entered": 4.0, "drawn": pytest.approx(8, abs=0.1)}]
+    assert p["openings_without_drawn_glass"] == []
+
+
+def test_commands(tmp_path, plans):
     r = subprocess.run([sys.executable, str(CLI), "pdf-align", plans, "--pages", "1-2", "--origin", "A,1"],
                        capture_output=True, text=True)
     assert r.returncode == 0, r.stdout + r.stderr
     assert len(json.loads(r.stdout)["calibrations"]) == 2
+    page, box = _sample()
+    r = subprocess.run([sys.executable, str(CLI), "pdf-windows", str(_project(tmp_path, plans)), "--sample",
+                        f"{page}:{','.join(map(str, box))}"], capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert len(json.loads(r.stdout)["pages"][0]["not_in_building"]) == 2
+    assert (tmp_path / "work" / "windows.json").exists()
