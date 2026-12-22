@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .units import LENGTH
+from .zoning import split_rooms
 
 SCHEMA = "pdf2epjson.building/1"
 RESERVED_ID = re.compile(r"^(attic\d*|crawlspace)$", re.I)  # generated zone names
@@ -56,6 +57,7 @@ class Room:
     raw: dict = field(default_factory=dict)
     floor_elevation: float | None = None  # m, overrides the level elevation (e.g. garage slab)
     raw_polygon: list = field(default_factory=list)  # m, vertex order as written in building.json
+    split_of: str | None = None  # id in building.json, when this room is one part of a split room
 
 
 @dataclass
@@ -125,8 +127,50 @@ def _clean(poly, tol=1e-4):
     return pts
 
 
-def _snap(v: float, grid=0.0001) -> float:
-    return round(v / grid) * grid
+WELD = 0.002  # m. Room corners closer than this to another room's corner or wall line are the same point
+
+
+def _weld(polys: list[list[tuple[float, float]]], tol=WELD) -> list[list[tuple[float, float]]]:
+    """Make corners that should coincide coincide exactly, and put corners that sit on another room's wall on its line.
+
+    SketchUp-based editors join points within 0.0254 mm. A corner 0.05 mm off a neighbour's wall (typed coordinates
+    rounded on a skewed wing) leaves a hair-thin sliver there, and the editor cuts the floor or roof along it.
+    """
+    pts: list[list[float]] = []
+    idx = []
+    for poly in polys:
+        row = []
+        for x, y in poly:
+            j = next((n for n, q in enumerate(pts) if math.dist(q, (x, y)) < tol), None)
+            if j is None:
+                pts.append([x, y])
+                j = len(pts) - 1
+            row.append(j)
+        idx.append(row)
+    edges = {(min(a, c), max(a, c)) for row in idx for a, c in zip(row, row[1:] + row[:1]) if a != c}
+    near: dict[int, list[tuple[int, int]]] = {}
+    for n, (px, py) in enumerate(pts):
+        for a, c in edges:
+            if n in (a, c):
+                continue
+            (ax, ay), (cx, cy) = pts[a], pts[c]
+            length = math.dist(pts[a], pts[c])
+            t = ((px - ax) * (cx - ax) + (py - ay) * (cy - ay)) / length
+            if 0 < t < length and abs((px - ax) * (cy - ay) - (py - ay) * (cx - ax)) / length < tol:
+                near.setdefault(n, []).append((a, c))
+    for _ in range(200):  # moving a corner moves its own walls, so repeat until nothing moves
+        moved = 0.0
+        for n, on in near.items():
+            for a, c in on:
+                (ax, ay), (cx, cy), (px, py) = pts[a], pts[c], pts[n]
+                length = math.dist(pts[a], pts[c])
+                nx, ny = (cy - ay) / length, -(cx - ax) / length
+                d = (px - ax) * nx + (py - ay) * ny
+                pts[n] = [px - d * nx, py - d * ny]
+                moved = max(moved, abs(d))
+        if moved < 1e-9:
+            break
+    return [[(pts[j][0], pts[j][1]) for j in row] for row in idx]
 
 
 def _is_point(v) -> bool:
@@ -220,6 +264,19 @@ def load(path_or_dict) -> Building:
     # rooms
     rooms: list[Room] = []
     seen = set()
+    as_written = {}
+    for i, r in enumerate(raw.get("rooms", [])):
+        try:
+            as_written[i] = [(float(x) * k, float(y) * k) for x, y in r["polygon"]]
+        except (KeyError, TypeError, ValueError):
+            pass  # reported below
+    # drop nearly collinear corners first: one that is dropped later would leave its neighbour's corner off the wall
+    polys = [_clean(p) for p in as_written.values()]
+    for _ in range(5):  # aligning corners can make another one collinear
+        polys, before = [_clean(p) for p in _weld(polys)], [len(p) for p in polys]
+        if [len(p) for p in polys] == before:
+            break
+    outlines = dict(zip(as_written, polys))
     for i, r in enumerate(raw.get("rooms", [])):
         rid = r.get("id")
         where = f"rooms[{i}] ({rid})"
@@ -234,12 +291,11 @@ def load(path_or_dict) -> Building:
         if r.get("level") not in level_ids:
             errs.append(f"{where}: level '{r.get('level')}' not defined")
             continue
-        try:
-            raw_poly = [(_snap(float(x) * k), _snap(float(y) * k)) for x, y in r["polygon"]]
-        except (KeyError, TypeError, ValueError):
+        raw_poly = as_written.get(i)
+        if raw_poly is None:
             errs.append(f"{where}: polygon must be a list of [x, y] numbers")
             continue
-        poly = _ccw(_clean(raw_poly))
+        poly = _ccw(_clean(outlines[i]))
         if len(poly) < 3:
             errs.append(f"{where}: polygon needs at least 3 distinct, non-collinear vertices")
             continue
@@ -366,6 +422,11 @@ def load(path_or_dict) -> Building:
 
     if errs:
         raise ModelError(errs)
+    rooms = split_rooms(rooms, openings, raw.get("split_zones"), k, warns)
+    ids = [r.id for r in rooms]
+    if len(set(ids)) < len(ids):
+        raise ModelError([f"room id '{i}' is needed for a part of a split room; rename it"
+                          for i in sorted({i for i in ids if ids.count(i) > 1})])
     b = Building(path, raw, units, proj.get("name", "project"), north, levels, rooms, openings, foundation, attic,
                  warns, grade, shading, gap, site)
     return b

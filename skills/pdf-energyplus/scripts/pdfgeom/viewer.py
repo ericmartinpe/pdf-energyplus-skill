@@ -19,7 +19,7 @@ THREE_CDN = "https://cdn.jsdelivr.net/npm/three@0.169.0/"
 TYPE_COLORS = {
     "wall_exterior": "#d9a066", "wall_basement": "#8c7a6b", "wall_crawlspace": "#8c7a6b",
     "wall_to_garage": "#c97b63", "wall_to_basement_unconditioned": "#c97b63", "wall_garage_exterior": "#b5b5a8",
-    "wall_attic_gable": "#c9b18f", "wall_interior": "#e8e4dc", "ceiling_attic": "#f2e8c9",
+    "wall_attic_gable": "#c9b18f", "wall_interior": "#e8e4dc", "open_boundary": "#8fd0c0", "ceiling_attic": "#f2e8c9",
     "ceiling_interior": "#efece6", "ceiling_to_garage": "#c97b63", "ceiling_garage": "#cfcfc4",
     "roof_attic": "#7a4e3a", "roof_cathedral": "#8b5a44", "roof_flat": "#6f5b52", "roof_garage": "#6d6d63",
     "floor_crawlspace": "#b8a48c", "floor_exposed": "#a0522d", "floor_over_garage": "#c97b63",

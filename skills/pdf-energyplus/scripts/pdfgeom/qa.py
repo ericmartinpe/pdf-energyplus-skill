@@ -54,7 +54,8 @@ def check(b: Building, geo: dict) -> dict:
         if holes:
             warnings.append(f"level {lv.id}: unassigned area inside the footprint (missing room, stair or chase?): "
                             + "; ".join(holes))
-        n_parts = len(getattr(u, "geoms", [u]))
+        grown = unary_union([p.buffer(0.005 * k, join_style="mitre") for p in polys])  # rounding gaps are not real gaps
+        n_parts = len(getattr(grown, "geoms", [grown]))
         if n_parts > 1:
             warnings.append(f"level {lv.id}: rooms form {n_parts} disconnected groups; check for gaps between rooms")
 
@@ -111,7 +112,7 @@ def check(b: Building, geo: dict) -> dict:
         if ch.get("axis") in ("x", "y") and total is not None:
             lv = ch.get("level") or above_grade[0].id
             only = ch.get("rooms")  # a chain that spans one wing only
-            polys = [Polygon(r.polygon) for r in b.rooms if r.level == lv and (not only or r.id in only)]
+            polys = [Polygon(r.polygon) for r in b.rooms if r.level == lv and (not only or r.id in only or r.split_of in only)]
             fr = (b.raw.get("frames") or {}).get(ch.get("frame"))
             if fr:  # skewed wing: measure along the frame's own axes
                 polys = [rotate(p, -float(fr["angle_deg"]), origin=(0, 0)) for p in polys]
@@ -132,7 +133,7 @@ def check(b: Building, geo: dict) -> dict:
                       "area_m2": round(zones[r.id]["floor_area"], 2),
                       **({f"area_{b.units}2": round(zones[r.id]["floor_area"] / a2, 1)} if b.units != "m" else {})}
                      for r in b.rooms]
-    for key, getter in (("stated_rooms", lambda i: zones.get(i, {}).get("floor_area")),
+    for key, getter in (("stated_rooms", lambda i: sum(zones[r.id]["floor_area"] for r in b.rooms if i in (r.id, r.split_of)) or None),
                         ("stated_levels", lambda i: sum(z["floor_area"] for rid, z in zones.items()
                                                         if z.get("level") == i and z.get("conditioned")))):
         for ident, s_val in (src.get(key) or {}).items():

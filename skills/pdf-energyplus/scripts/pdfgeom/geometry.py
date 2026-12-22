@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import math
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from shapely import constrained_delaunay_triangles
 from shapely.geometry import LineString, MultiPolygon, Point, Polygon, box
@@ -53,6 +53,7 @@ class Surface:
     children: list[str] = field(default_factory=list)
     tag: str = ""  # openings: suffix of the placeholder construction (e.g. a glazing type)
     transmittance: float = 0.0  # shading surfaces
+    piece: bool = False  # side part of a transom split at a door jamb
     profile: list = field(default_factory=list)  # walls: [(t0, t1, z_top)] along the base from vertices[1]
 
     @property
@@ -188,6 +189,20 @@ def _wall_verts(p1, p2, z0, z1):
     return [(x1, y1, z1), (x1, y1, z0), (x2, y2, z0), (x2, y2, z1)]
 
 
+def _marks(seg: LineString, area) -> list[float]:
+    """Distances along seg where the outline of `area` crosses it or has a corner on it."""
+    line = area.boundary
+    corners = [Point(c) for part in getattr(line, "geoms", [line]) for c in part.coords]
+    hit = line.intersection(seg)
+    corners += [Point(c) for g in getattr(hit, "geoms", [hit]) if not g.is_empty for c in g.coords]
+    return [seg.project(p) for p in corners if seg.distance(p) < TOL]
+
+
+def _nearest(marks: list[float], t: float) -> float:
+    best = min(marks, key=lambda m: abs(m - t), default=t)
+    return best if abs(best - t) < 0.15 else t
+
+
 def _covered(seg: LineString, area) -> list[tuple[float, float]]:
     """Intervals (m along seg) where seg lies inside or on the boundary of `area` (a polygon union)."""
     if area is None or area.is_empty:
@@ -195,13 +210,15 @@ def _covered(seg: LineString, area) -> list[tuple[float, float]]:
     inter = seg.intersection(area.buffer(TOL, join_style="mitre"))
     out = []
     L = seg.length
+    marks = _marks(seg, area)
     for g in getattr(inter, "geoms", [inter]):
         if g.geom_type != "LineString" or g.length < 2 * TOL:
             continue
         t0, t1 = sorted(seg.project(Point(c)) for c in (g.coords[0], g.coords[-1]))
-        # the buffer overshoots interior ends by TOL; trim them back (segment ends stay exact)
-        t0 = t0 + TOL if t0 > TOL else 0.0
-        t1 = t1 - TOL if t1 < L - TOL else L
+        # the buffer overshoots interior ends (by TOL, or more where the outline crosses at a skew); put them on
+        # the point where the outline really meets the segment (segment ends stay exact)
+        t0 = _nearest(marks, t0 + TOL) if t0 > TOL else 0.0
+        t1 = _nearest(marks, t1 - TOL) if t1 < L - TOL else L
         if t1 - t0 > TOL:
             out.append((t0, t1))
     return _merge(out)
@@ -257,7 +274,7 @@ def _grade_breaks(p1, p2, grade) -> list[tuple[float, float, float, float]]:
                 continue
             if ta > tc:
                 ta, tc, za, zc = tc, ta, zc, za
-            lo, hi = max(0.0, ta), min(L, tc)
+            lo, hi = 0.0 if ta < TOL else ta, L if tc > L - TOL else tc  # near a corner means on the corner
             if hi - lo > TOL:
                 z = lambda t: za + (zc - za) * (t - ta) / (tc - ta)  # noqa: B023,E731
                 out.append((lo, hi, z(lo), z(hi)))
@@ -360,7 +377,7 @@ def convex_parts(geom, min_area=0.2) -> list[Polygon]:
 def _merged_name(members: list[Surface], taken: set[str]) -> str:
     """Shared stem of the ids ("SF2_1", "SF2_transom" -> "SF2"); without one, the id of the largest member."""
     largest = max(members, key=lambda s: s.area).id
-    names = [s.id for s in members if s.category == "window"]
+    names = [s.id for s in members if s.category == "window" and not s.piece]
     if len(names) < 2:
         return names[0] if names else largest
     stem = os.path.commonprefix(names)
@@ -368,6 +385,66 @@ def _merged_name(members: list[Surface], taken: set[str]) -> str:
         stem = stem.rstrip("0123456789")  # "W10", "W11" share no stem: do not cut inside a number
     stem = stem.rstrip("_-. ")
     return stem if len(stem) >= 2 and any(ch.isdigit() for ch in stem) and stem not in taken else largest
+
+
+MULLION = 0.02  # m, wall kept between a door and glazing that was split at its jamb
+
+
+def _split_transoms(surfaces: list[Surface], gap: float) -> list[str]:
+    """Split a transom that runs over an opaque door and the sidelights beside it at the door jambs.
+
+    Sidelights, door and one long transom frame a piece of wall, and SketchUp turns that piece into a new surface.
+    After the split each side part merges with the sidelight below it and the middle part stays over the door.
+    """
+    done = []
+    by_id = {s.id: s for s in surfaces}
+    for host in [s for s in surfaces if s.kind == "wall" and len(s.children) > 2]:
+        (x1, y1, _), (x2, y2, _) = host.vertices[1], host.vertices[2]
+        L = math.hypot(x2 - x1, y2 - y1)
+        ux, uy = (x2 - x1) / L, (y2 - y1) / L
+
+        def bounds(s):
+            t = [(x - x1) * ux + (y - y1) * uy for x, y, _ in s.vertices]  # noqa: B023
+            z = [v[2] for v in s.vertices]
+            return min(t), min(z), max(t), max(z)
+
+        def rect(t0, z0, t1, z1):
+            p, q = (x1 + ux * t0, y1 + uy * t0), (x1 + ux * t1, y1 + uy * t1)  # noqa: B023
+            return [(*p, z1), (*p, z0), (*q, z0), (*q, z1)]
+
+        for door in [by_id[c] for c in host.children if by_id[c].category == "door"]:
+            d0, dz0, d1, dz1 = bounds(door)
+            for tr in [by_id[c] for c in host.children if by_id[c].category == "window"]:
+                t0, z0, t1, z1 = bounds(tr)
+                if not (dz1 - 1e-4 <= z0 < dz1 + gap and t0 < d1 and t1 > d0):
+                    continue
+                left = right = None  # inner edges of the sidelights under the transom
+                for s in [by_id[c] for c in host.children if by_id[c].category in ("window", "glass_door")]:
+                    a0, _, a1, az1 = bounds(s)
+                    if s is tr or not -1e-4 <= z0 - az1 < gap:
+                        continue
+                    if a1 <= d0 + 1e-4 and d0 - a1 < gap and a1 > t0:
+                        left = max(left or t0, a1)
+                    if a0 >= d1 - 1e-4 and a0 - d1 < gap and a0 < t1:
+                        right = min(right or t1, a0)
+                if left is None and right is None:
+                    continue
+                parts = []
+                if left is not None:
+                    parts.append(("_left", t0, min(left, d0 - MULLION)))
+                if right is not None:
+                    parts.append(("_right", max(right, d1 + MULLION), t1))
+                for tag, a, c in parts:
+                    if c - a < 0.05:
+                        continue
+                    new = replace(tr, id=tr.id + tag, vertices=rect(a, z0, c, z1), children=[], piece=True)
+                    surfaces.append(new)
+                    by_id[new.id] = new
+                    host.children.append(new.id)
+                tr.vertices = rect(d0 if left is not None else t0, z0, d1 if right is not None else t1, z1)
+                host._child_areas = [by_id[c].area for c in host.children]
+                done.append(tr.id)
+    return done
 
 
 def _merge_glazing(surfaces: list[Surface], gap: float, warns: list[str]) -> list[dict]:
@@ -381,6 +458,10 @@ def _merge_glazing(surfaces: list[Surface], gap: float, warns: list[str]) -> lis
     by_id = {s.id: s for s in surfaces}
     if gap <= 0:
         return out
+    for tid in _split_transoms(surfaces, gap):
+        warns.append(f"transom {tid} runs over a door and its sidelights: split at the door jambs, so that the "
+                     "openings do not cut a piece out of the wall")
+    by_id = {s.id: s for s in surfaces}
     for host in [s for s in surfaces if s.kind == "wall" and len(s.children) > 1]:
         (x1, y1, _), (x2, y2, _) = host.vertices[1], host.vertices[2]
         L = math.hypot(x2 - x1, y2 - y1)
@@ -523,8 +604,10 @@ def build(b: Building) -> dict:
                     continue
                 for a, c in _intervals(seg, polys[o.id]):
                     m = (a + c) / 2
-                    probe = Point(p1[0] + dx * m + dy * 0.05, p1[1] + dy * m - dx * 0.05)
-                    if polys[o.id].contains(probe):
+                    probe, far = (Point(p1[0] + dx * m + dy * d, p1[1] + dy * m - dx * d) for d in (0.005, 0.05))
+                    # `far` bridges small drawing gaps, but in a narrow corner it can lie in the next room but one
+                    if polys[o.id].contains(probe) or (polys[o.id].contains(far) and not any(
+                            polys[n.id].contains(probe) for n in by_level[r.level] if n.id != r.id)):
                         shared.append((a, c, o))
             pieces = [(a, c, o) for a, c, o in shared] + [(a, c, None) for a, c in
                                                             _complement([(a, c) for a, c, _ in shared], L)]
@@ -557,7 +640,9 @@ def build(b: Building) -> dict:
                     if cat == "wall_basement":
                         s.depth_below_grade = min(height, max(0.0, -lv.elevation))
                 elif r.conditioned == o.conditioned:
-                    add(category="wall_interior", boundary="adiabatic", adjacent_zone=o.id, **common)
+                    same_room = r.split_of is not None and r.split_of == o.split_of
+                    add(category="open_boundary" if same_room else "wall_interior", boundary="adiabatic",
+                        adjacent_zone=o.id, **common)
                 elif not r.conditioned:
                     continue  # the conditioned room's wall is mirrored into this zone below
                 else:
@@ -690,7 +775,10 @@ def build(b: Building) -> dict:
             cx, cy = (o.at if o.at else (c.x, c.y))
             z = host.vertices[0][2] + 0.001
             hw, hh = o.width / 2, o.height / 2
-            verts = [(cx - hw, cy - hh, z), (cx + hw, cy - hh, z), (cx + hw, cy + hh, z), (cx - hw, cy + hh, z)]
+            rot = math.radians(float(o.raw.get("angle_deg") or 0.0))  # skylights square to a skewed wing
+            co, si = math.cos(rot), math.sin(rot)
+            verts = [(cx + dx * co - dy * si, cy + dx * si + dy * co, z)
+                     for dx, dy in ((-hw, -hh), (hw, -hh), (hw, hh), (-hw, hh))]
             sk = add(id=o.id, zone=r.id, room=r.id, level=r.level, kind="skylight", category="skylight",
                      boundary=host.boundary, adjacent_zone=None, vertices=verts, azimuth=None, tilt=0.0,
                      parent=host.id, label=o.label)

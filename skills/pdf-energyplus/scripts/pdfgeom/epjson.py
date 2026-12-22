@@ -38,6 +38,7 @@ NOT_HEAT_TRANSFER = OPENINGS + ("shading",)
 PLACEHOLDER_RSI = {"wall": 2.5, "roof": 4.0, "ceiling": 4.0, "floor": 2.0, "ground": 1.0, "interior": 0.3}
 PLACEHOLDER_GLAZING = {"u_factor": 2.0, "solar_heat_gain_coefficient": 0.4}
 PLACEHOLDER_DOOR_RSI = 0.5
+PLACEHOLDER_OPEN_RSI = 0.05
 PLACEHOLDER_GYPSUM = ("PH gypsum 13mm", {"roughness": "Smooth", "thickness": 0.0127, "conductivity": 0.16,
                                          "density": 800.0, "specific_heat": 1090.0, "thermal_absorptance": 0.9,
                                          "solar_absorptance": 0.5, "visible_absorptance": 0.5})
@@ -165,7 +166,61 @@ def audit(ep: dict) -> list[str]:
             ar = flat(fa[0], fa).intersection(flat(fc[0], fa)).area
             if ar > 1e-3:
                 errs.append(f"surfaces {a} and {c} overlap by {ar:.3f} m2 in one plane")
+    return errs + _near_misses(ep)
+
+
+def _near_misses(ep: dict) -> list[str]:
+    """Corners of one zone that almost touch another corner or edge of the zone. SketchUp joins points within
+    0.0254 mm; just beyond that it keeps both and cuts a sliver off the surface ("A surface was subdivided")."""
+    lo, hi = 1.5e-5, 1e-3
+    zones: dict[str, list] = {}
+    for k, s in ep.get("BuildingSurface:Detailed", {}).items():
+        zones.setdefault(s["zone_name"], []).append(
+            (k, [(p["vertex_x_coordinate"], p["vertex_y_coordinate"], p["vertex_z_coordinate"]) for p in s["vertices"]]))
+    errs = []
+    for z, surfs in zones.items():
+        corners: dict[tuple, str] = {}
+        for k, v in surfs:
+            for p in v:
+                corners.setdefault(p, k)
+        done = set()
+        for k, v in surfs:
+            for a, c in zip(v, v[1:] + v[:1]):
+                length = math.dist(a, c)
+                if length < 1e-6:
+                    continue
+                for p, owner in corners.items():
+                    t = max(0.0, min(1.0, sum((p[i] - a[i]) * (c[i] - a[i]) for i in range(3)) / length ** 2))
+                    d = math.dist(p, tuple(a[i] + t * (c[i] - a[i]) for i in range(3)))
+                    if lo < d < hi and p not in done:
+                        done.add(p)
+                        errs.append(f"zone {z}: a corner of {owner} is {1000 * d:.3f} mm off an edge of {k}; "
+                                    "they should touch exactly")
     return errs
+
+
+def cut_by_openings(ep: dict) -> list[str]:
+    """Base surfaces whose openings leave the rest of the wall in separate pieces (SketchUp makes each piece a new
+    surface). Typical cause: sidelights, a door and a transom drawn as a frame around a piece of wall."""
+    out = []
+    subs: dict[str, list] = {}
+    for o in ep.get("FenestrationSurface:Detailed", {}).values():
+        subs.setdefault(o["building_surface_name"], []).append(
+            [tuple(o[f"vertex_{i}_{c}_coordinate"] for c in "xyz") for i in range(1, o["number_of_vertices"] + 1)])
+    for k, openings in subs.items():
+        v = [tuple(p[f"vertex_{c}_coordinate"] for c in "xyz") for p in ep["BuildingSurface:Detailed"][k]["vertices"]]
+        n = newell_normal(v)
+        drop = max(range(3), key=lambda i: abs(n[i]))  # project along the largest component of the normal
+        keep = [i for i in range(3) if i != drop]
+        flat = lambda pts: Polygon([[p[i] for i in keep] for p in pts])  # noqa: E731
+        rest = flat(v)
+        for o in openings:
+            rest = rest.difference(flat(o).buffer(1e-6, join_style="mitre"))
+        parts = [g for g in getattr(rest, "geoms", [rest]) if g.area > 1e-6]
+        if len(parts) > 1:
+            out.append(f"the openings of {k} cut the rest of the surface into {len(parts)} pieces; SketchUp will add "
+                       "surfaces. Rearrange them (e.g. sidelights to full height, transom only over the door)")
+    return out
 
 
 def _lift_ceilings(b: Building, surfaces: list[Surface], verts: dict[str, list]) -> int:
@@ -256,6 +311,9 @@ def build(b: Building, geo: dict, version: str = "25.2") -> tuple[dict, list[str
             ep["Construction"][name] = {"outside_layer": name + " glazing"}
         elif kind == "door":
             ep["Material:NoMass"][name + " layer"] = _nomass(PLACEHOLDER_DOOR_RSI)
+            ep["Construction"][name] = {"outside_layer": name + " layer"}
+        elif category == "open_boundary":  # cut through one open room: no real wall, so no mass and little resistance
+            ep["Material:NoMass"][name + " layer"] = _nomass(PLACEHOLDER_OPEN_RSI)
             ep["Construction"][name] = {"outside_layer": name + " layer"}
         else:
             # gypsum | no-mass core | gypsum: some thermal mass, and the same layers read from either side
@@ -398,7 +456,7 @@ def write(b: Building, geo: dict, out_path: Path, version: str = "25.2") -> dict
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(ep, indent=2), encoding="utf-8")
     counts = {k: len(v) for k, v in ep.items()}
-    return {"epjson": str(out_path), "objects": counts, "notes": notes,
+    return {"epjson": str(out_path), "objects": counts, "notes": notes, "sketchup_warnings": cut_by_openings(ep),
             "merged_openings": geo.get("merged_openings", []),
             "constructions": sorted(ep.get("Construction", {})),
             "next": "replace the 'PH <category>' constructions with real ones; add weather, schedules, loads and HVAC "

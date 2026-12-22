@@ -106,9 +106,15 @@ Each room becomes one EnergyPlus `Zone`, named by its `id`.
 ```
 
 - **Tile the footprint.** Rooms on a level must not overlap and should leave no gaps.
+- **Shared corners are welded.** Corners within 2 mm of another room's corner or wall line, on any level, are moved to touch it exactly.
   - Draw exterior edges on the **outside face of the exterior walls**, which matches the plan's overall dimensions and the stated gross areas.
   - Draw shared edges on partition centrelines.
   - Coincident edges are detected automatically and become interzone surface pairs.
+- **Non-convex rooms become several zones.** A room of 50 m² (540 ft²) or more that fills less than 85 % of its convex hull is cut from its inside corners into parts `<id>_1`, `<id>_2`, ... The cuts favour short lines, convex parts and glazing that faces one way per part. A window that a cut meets is split with it.
+  - One zone has one air temperature, so a commons with south and north glazing would otherwise share its solar gains. `FullInteriorAndExterior` solar distribution also needs convex zones.
+  - The cuts get the construction `PH open_boundary` (little resistance, no mass, opaque). For an open space, replace it with `Construction:AirBoundary` to add mixing, light and radiation between the parts; that groups the parts into one solar enclosure again.
+  - `"split": false` on a room keeps it whole, `"split": true` ignores the size limit, and `"split": [[[x, y], [x, y]], ...]` gives your own cut lines from wall to wall.
+  - Top level: `"split_zones": false` turns it off; `"split_zones": {"convexity": 0.85, "min_area": 540}` changes the limits (`min_area` in plan units squared).
 - `type` values:
   - conditioned: `bedroom`, `bath`, `kitchen`, `living`, `family`, `dining`, `hall`, `entry`, `closet`, `laundry`, `utility`, `office`, `stair`, `room`;
   - unconditioned: `garage`, `basement_unconditioned` (these default to `conditioned: false`, which sets the zone's `part_of_total_floor_area` to No).
@@ -138,6 +144,8 @@ Each room becomes one EnergyPlus `Zone`, named by its `id`.
   - If the glazing types differ, the merged opening gets the type with the larger area.
   - `merged_openings` in the `check` and `export` output lists the members, the area before and after, and the area of each glazing type.
 - **Overlaps are errors.** Two openings that still overlap after merging stop the export.
+- **Transoms over a door and its sidelights are split.** Draw them as they are. A long transom, the sidelights and an opaque door frame a piece of wall, which SketchUp would turn into a new surface. The export splits the transom at the door jambs, merges the side parts with the sidelights and keeps the middle part over the door. Walls that openings still cut into pieces are listed under `sketchup_warnings`.
+- `angle_deg` (optional, skylights) turns a skylight counter-clockwise from the plan x axis, for wings that are not square to the sheet.
 - `construction` (optional) keeps glazing types apart: `"construction": "GL2"` gives `PH window GL2`.
 
 ## foundation and attic

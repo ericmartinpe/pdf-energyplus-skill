@@ -103,3 +103,13 @@ def test_audit_finds_bad_geometry():
     bad = copy.deepcopy(ep)
     bad["FenestrationSurface:Detailed"]["W1"]["building_surface_name"] = "nope"
     assert "does not exist" in epjson.audit(bad)[0]
+
+
+def test_skylight_can_be_turned_with_a_skewed_wing():
+    raw = raw_with([{"id": "SK", "room": "a", "kind": "skylight", "at": [3, 2], "width": 2, "height": 1,
+                     "angle_deg": 90}])
+    _, ep = run(raw)
+    o = ep["FenestrationSurface:Detailed"]["SK"]
+    xs, ys = ([o[f"vertex_{i}_{c}_coordinate"] for i in range(1, 5)] for c in "xy")
+    assert (max(xs) - min(xs), max(ys) - min(ys)) == pytest.approx((1, 2))
+    assert epjson.audit(ep) == []
