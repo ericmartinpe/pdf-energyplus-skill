@@ -29,6 +29,7 @@ plans.pdf ──► takeoff (Claude reads the plans; tools calibrate, crop, meas
   - roof overhangs, decks and canopies as `Shading:Building:Detailed`.
 - **Openings that stay attached.**
   - every window and door lies exactly on its wall, including on skewed walls, so SketchUp-based editors can cut it in;
+  - windows and glass doors less than 1 ft apart on a wall are merged into one;
   - the export stops if surfaces or openings overlap.
 - **The epJSON.**
   - one `Zone` per room, plus generated attic and crawlspace zones;

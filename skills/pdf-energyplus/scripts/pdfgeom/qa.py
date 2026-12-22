@@ -171,6 +171,8 @@ def check(b: Building, geo: dict) -> dict:
         warnings.append("inputs without a recorded source (src): " + ", ".join(unsourced))
     info["unsourced"] = unsourced
 
+    info["merged_openings"] = geo.get("merged_openings", [])
+
     # glazing by orientation
     orient: dict[str, float] = {}
     for s in geo["surfaces"]:

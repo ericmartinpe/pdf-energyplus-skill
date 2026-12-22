@@ -14,6 +14,7 @@ Conventions
 from __future__ import annotations
 
 import math
+import os
 from dataclasses import dataclass, field
 
 from shapely import constrained_delaunay_triangles
@@ -352,6 +353,96 @@ def convex_parts(geom, min_area=0.2) -> list[Polygon]:
     return [p for p in map(Polygon, rings) if p.area >= min_area]
 
 
+def _merged_name(members: list[Surface], taken: set[str]) -> str:
+    """Shared stem of the ids ("SF2_1", "SF2_transom" -> "SF2"); without one, the id of the largest member."""
+    largest = max(members, key=lambda s: s.area).id
+    names = [s.id for s in members if s.category == "window"]
+    if len(names) < 2:
+        return names[0] if names else largest
+    stem = os.path.commonprefix(names)
+    if stem and stem[-1].isdigit() and any(n[len(stem):len(stem) + 1].isdigit() for n in names):
+        stem = stem.rstrip("0123456789")  # "W10", "W11" share no stem: do not cut inside a number
+    stem = stem.rstrip("_-. ")
+    return stem if len(stem) >= 2 and any(ch.isdigit() for ch in stem) and stem not in taken else largest
+
+
+def _merge_glazing(surfaces: list[Surface], gap: float, warns: list[str]) -> list[dict]:
+    """Merge windows and glass doors of one wall that are less than `gap` apart into their bounding rectangle.
+
+    The strips between them are mullions, so the rectangle is the overall (frame-to-frame) size that a
+    whole-window U-factor refers to. Openings are never merged across an opaque door or past the wall outline.
+    Subsurfaces that touch each other also break the host face in SketchUp-based editors.
+    """
+    out = []
+    by_id = {s.id: s for s in surfaces}
+    if gap <= 0:
+        return out
+    for host in [s for s in surfaces if s.kind == "wall" and len(s.children) > 1]:
+        (x1, y1, _), (x2, y2, _) = host.vertices[1], host.vertices[2]
+        L = math.hypot(x2 - x1, y2 - y1)
+        ux, uy = (x2 - x1) / L, (y2 - y1) / L
+        flat = lambda v: [((x - x1) * ux + (y - y1) * uy, z) for x, y, z in v]  # noqa: B023,E731
+        outline = Polygon(flat(host.vertices)).buffer(1e-4)
+        kids = [by_id[c] for c in host.children]
+        solid = [box(*Polygon(flat(s.vertices)).bounds) for s in kids if s.category == "door"]
+        groups = [([s], box(*Polygon(flat(s.vertices)).bounds)) for s in kids
+                  if s.category in ("window", "glass_door")]
+        while True:
+            best = None
+            for i in range(len(groups)):
+                for j in range(i + 1, len(groups)):
+                    d = groups[i][1].distance(groups[j][1])
+                    if d >= gap - 1e-6 or (best and d >= best[0]):
+                        continue
+                    r = box(*unary_union([groups[i][1], groups[j][1]]).bounds)
+                    if not outline.covers(r) or any(r.intersection(q).area > 1e-4 for q in solid):
+                        continue
+                    best = (d, i, j, r)
+            if not best:
+                break
+            _, i, j, r = best
+            merged = (groups[i][0] + groups[j][0], r)
+            groups = [g for n, g in enumerate(groups) if n not in (i, j)] + [merged]
+        for a, ra in groups:
+            for c, rc in groups:
+                if a is not c and a[0].id < c[0].id and ra.distance(rc) < gap - 1e-6:
+                    warns.append(f"openings {a[0].id} and {c[0].id} on {host.id} are closer than the merge distance "
+                                 "but stay separate: the merged rectangle would cover an opaque door or leave the wall")
+        for members, r in groups:
+            if len(members) < 2:
+                continue
+            ids_ = {m.id for m in members}
+            t0, z0, t1, z1 = r.bounds
+            p = lambda t: (x1 + ux * t, y1 + uy * t)  # noqa: B023,E731
+            before = sum(m.area for m in members)
+            by_type: dict[str, float] = {}
+            for m in members:
+                by_type[m.tag] = by_type.get(m.tag, 0.0) + m.area
+            keep = members[0]
+            new_id = _merged_name(members, {s.id for s in surfaces} - ids_)
+            keep.id = new_id
+            keep.vertices = [(*p(t0), z1), (*p(t0), z0), (*p(t1), z0), (*p(t1), z1)]
+            all_doors = all(m.category == "glass_door" for m in members)
+            keep.kind, keep.category = "window", "glass_door" if all_doors else "window"
+            keep.tag = max(by_type, key=by_type.get)
+            keep.label = " + ".join(dict.fromkeys(m.label for m in members if m.label))
+            gone = {id(m) for m in members[1:]}
+            surfaces[:] = [s for s in surfaces if id(s) not in gone]
+            host.children = [c for c in host.children if c not in ids_] + [new_id]
+            by_id = {s.id: s for s in surfaces}
+            host._child_areas = [by_id[c].area for c in host.children]
+            rec = {"id": new_id, "wall": host.id, "merged": sorted(ids_), "area_m2": round(keep.area, 3),
+                   "area_before_m2": round(before, 3)}
+            if len(by_type) > 1:
+                rec["area_by_construction_m2"] = {t or "(default)": round(v, 3) for t, v in by_type.items()}
+            out.append(rec)
+            if keep.area > 1.1 * before:
+                warns.append(f"opening {new_id}: merging {', '.join(sorted(ids_))} adds "
+                             f"{100 * (keep.area / before - 1):.0f}% glazed area (opaque wall inside the rectangle); "
+                             "check it, or set merge_openings_within")
+    return out
+
+
 def _overlap_len(a: LineString, b: LineString, tol=TOL) -> float:
     """Length over which two segments are collinear and overlapping."""
     (x1, y1), (x2, y2) = a.coords
@@ -675,10 +766,20 @@ def build(b: Building) -> dict:
             ob = LineString([pa, pc])
             if oa.buffer(0.001).intersection(ob).length > 0.01:
                 zo = (other.vertices[1][2], other.vertices[0][2])
-                if not (top <= zo[0] + 1e-3 or bot >= zo[1] - 1e-3):
-                    errs.append(f"openings {other.id} and {o.id} overlap on wall {host.id}")
+                if not (top <= zo[0] + 1e-3 or bot >= zo[1] - 1e-3) and "door" in (other.category, op.category):
+                    errs.append(f"openings {other.id} and {o.id} overlap on wall {host.id}")  # glazing is merged below
         host.children.append(op.id)
         host._child_areas.append(op.area)
+
+    merged = _merge_glazing(surfaces, b.merge_gap, warns)
+    glazed = [s for s in surfaces if s.category in ("window", "glass_door") and s.parent]
+    for i, s in enumerate(glazed):  # only possible when merging is off or was blocked
+        for x in glazed[i + 1:]:
+            if x.parent == s.parent:
+                ls, lx = (LineString([q.vertices[1][:2], q.vertices[2][:2]]) for q in (s, x))
+                dz = min(s.vertices[0][2], x.vertices[0][2]) - max(s.vertices[1][2], x.vertices[1][2])
+                if dz > 1e-3 and ls.buffer(0.001).intersection(lx).length > 0.01:
+                    errs.append(f"openings {s.id} and {x.id} overlap on wall {s.parent}")
 
     # split levels: exterior walls that actually touch a room on another level
     for w in [x for x in surfaces if x.kind == "wall" and x.boundary == "outside" and x.room]:
@@ -823,7 +924,7 @@ def build(b: Building) -> dict:
 
     if errs:
         raise ModelError(errs)
-    return {"surfaces": surfaces, "zones": zones, "warnings": warns}
+    return {"merged_openings": merged, "surfaces": surfaces, "zones": zones, "warnings": warns}
 
 
 # ---------------- roofs ----------------

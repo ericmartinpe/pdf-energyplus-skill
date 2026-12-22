@@ -87,6 +87,7 @@ class Building:
     warnings: list[str] = field(default_factory=list)
     grade: list[dict] = field(default_factory=list)  # [{"line": [(x, y)], "z": [z]}], m
     shading: list[dict] = field(default_factory=list)  # see building-schema.md, m
+    merge_gap: float = 0.3048  # windows and glass doors closer than this on one wall become one, m
 
     def level(self, lid: str) -> Level:
         return next(lv for lv in self.levels if lv.id == lid)
@@ -341,9 +342,14 @@ def load(path_or_dict) -> Building:
             continue
         shading.append(rec)
 
+    gap = raw.get("merge_openings_within")
+    gap = 0.3048 if gap is None else float(gap) * k
+    if gap < 0:
+        errs.append("merge_openings_within must be 0 (off) or a positive distance")
+
     if errs:
         raise ModelError(errs)
     b = Building(path, raw, units, proj.get("name", "project"), north, levels, rooms, openings, foundation, attic,
-                 warns, grade, shading)
+                 warns, grade, shading, gap)
     return b
 

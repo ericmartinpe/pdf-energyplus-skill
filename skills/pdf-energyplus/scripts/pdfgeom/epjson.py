@@ -379,6 +379,7 @@ def write(b: Building, geo: dict, out_path: Path, version: str = "25.2") -> dict
     out_path.write_text(json.dumps(ep, indent=2), encoding="utf-8")
     counts = {k: len(v) for k, v in ep.items()}
     return {"epjson": str(out_path), "objects": counts, "notes": notes,
+            "merged_openings": geo.get("merged_openings", []),
             "constructions": sorted(ep.get("Construction", {})),
             "next": "replace the 'PH <category>' constructions with real ones; add weather, schedules, loads and HVAC "
                     "as needed for your simulation"}

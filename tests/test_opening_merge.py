@@ -1,4 +1,4 @@
-"""Openings sit on their wall's plane, and never overlap."""
+"""Openings sit on their wall's plane, never overlap, and close glazing becomes one surface."""
 
 import copy
 import math
@@ -25,6 +25,49 @@ def run(raw):
     b = model.load(raw)
     geo = geometry.build(b)
     return geo, epjson.build(b, geo)[0]
+
+
+STOREFRONT = [op("SF2_1", 2, 1, 2, 0), op("OH1", 3.6, 2, 2, 0, "glass_door"), op("SF2_transom", 3.05, 3.1, 0.3, 2)]
+
+
+def test_storefront_becomes_one_window():
+    geo, ep = run(raw_with(STOREFRONT))
+    f = ep["FenestrationSurface:Detailed"]
+    assert list(f) == ["SF2"] and f["SF2"]["surface_type"] == "Window"
+    assert f["SF2"]["building_surface_name"] == "a_wall1"
+    s = next(s for s in geo["surfaces"] if s.id == "SF2")
+    assert s.area == pytest.approx(3.1 * 2.3, rel=1e-3)
+    wall = next(s for s in geo["surfaces"] if s.id == "a_wall1")
+    assert wall.children == ["SF2"] and wall.net_area == pytest.approx(wall.area - s.area)
+    assert geo["merged_openings"][0]["merged"] == ["OH1", "SF2_1", "SF2_transom"]
+
+
+@pytest.mark.parametrize("gap,n", [(0.30, 1), (0.31, 2)])
+def test_one_foot_is_the_limit(gap, n):
+    _, ep = run(raw_with([op("A1", 2, 1, 1, 1), op("B1", 3 + gap, 1, 1, 1)]))
+    assert len(ep["FenestrationSurface:Detailed"]) == n
+
+
+def test_opaque_door_is_never_merged_or_covered():
+    geo, ep = run(raw_with([op("W1", 2, 1, 1.5, 0.5), op("D1", 2.6, 0.1, 2.1, 0, "door"), op("W2", 3.2, 1, 1.5, 0.5)]))
+    assert set(ep["FenestrationSurface:Detailed"]) == {"W1", "D1", "W2"}
+    assert any("stay separate" in w for w in geo["warnings"])
+    with pytest.raises(model.ModelError, match="overlap"):
+        run(raw_with([op("W1", 2, 1, 1.5, 0.5), op("D1", 2.2, 0.9, 2.1, 0, "door")]))
+
+
+def test_merge_distance_can_be_changed_and_large_fill_is_reported():
+    ops = [op("W1", 2, 1, 1, 1), op("W2", 3.1, 1, 1, 1)]
+    assert len(run(raw_with(ops, merge_openings_within=0))[1]["FenestrationSurface:Detailed"]) == 2
+    geo, ep = run(raw_with([op("W10", 2, 1, 2, 0), op("W11", 3.1, 1, 0.5, 1.5)]))
+    assert list(ep["FenestrationSurface:Detailed"]) == ["W10"]  # "W1" would be a misleading shared name
+    assert any("adds" in w and "glazed area" in w for w in geo["warnings"])
+
+
+def test_mixed_glazing_types_keep_the_larger_and_report_areas():
+    geo, ep = run(raw_with([op("W1", 3, 2, 1.5, 0), op("W1_top", 3, 2, 0.5, 1.5, construction="GL2")]))
+    assert ep["FenestrationSurface:Detailed"]["W1"]["construction_name"] == "PH window"
+    assert geo["merged_openings"][0]["area_by_construction_m2"] == {"(default)": 3.0, "GL2": 1.0}
 
 
 @pytest.mark.parametrize("angle", [13.0, -23.88, 61.7])
