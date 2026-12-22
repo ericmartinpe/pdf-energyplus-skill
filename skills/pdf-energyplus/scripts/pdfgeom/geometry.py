@@ -317,7 +317,11 @@ def _is_convex(ring) -> bool:
 
 
 def convex_parts(geom, min_area=0.2) -> list[Polygon]:
-    """Convex pieces of a polygon (holes allowed): triangulate, then merge neighbours while convex."""
+    """Convex pieces of a polygon (holes allowed): triangulate, then merge neighbours while convex.
+
+    Do not join shades into one concave surface: EnergyPlus's shadow clipping assumes convex casting surfaces, and a
+    concave overhang loses most of its shadow (checked with 25.2) with at most a non-convexity warning.
+    """
     if geom.is_empty:
         return []
     if geom.geom_type != "Polygon":

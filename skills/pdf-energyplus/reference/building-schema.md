@@ -54,7 +54,7 @@ Any point in `rooms`, `openings`, `grade` or `shading` may be written `[u, v, "C
 ]
 ```
 
-- Draw the whole roof or deck outline and name the levels to cut out in `subtract_levels`; only the overhang is written, in convex pieces.
+- Draw the whole roof or deck outline and name the levels to cut out in `subtract_levels`; only the overhang is written, in convex pieces. The pieces share edges but must stay separate surfaces: EnergyPlus drops most of the shadow of a concave shade.
 - Written as `Shading:Building:Detailed`. `transmittance` (0 to 1, default 0) becomes a constant schedule.
 - Movable shutters and blinds aren't fixed geometry: leave them out and tell the user.
 
