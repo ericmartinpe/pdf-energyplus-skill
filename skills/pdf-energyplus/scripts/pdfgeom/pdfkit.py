@@ -193,12 +193,16 @@ def vectors(pdf_path: str, page: int, min_len: float = 8.0) -> dict:
         pg = pdf.pages[page - 1]
         lines = []
         for ln in pg.lines + [e for r in pg.rects for e in _rect_edges(r)]:
-            x0, y0, x1, y1 = ln["x0"], ln["top"], ln["x1"], ln["bottom"]
+            # `pts` keeps the direction; (x0, top)-(x1, bottom) is only the bounding box, which would turn
+            # every line that rises to the right into one that falls to the right
+            pts = ln.get("pts")
+            (x0, y0), (x1, y1) = (pts[0], pts[-1]) if pts else ((ln["x0"], ln["top"]), (ln["x1"], ln["bottom"]))
             L = math.hypot(x1 - x0, y1 - y0)
             if L < min_len:
                 continue
             lines.append({"x0": round(x0, 2), "y0": round(y0, 2), "x1": round(x1, 2), "y1": round(y1, 2),
                           "len": round(L, 2), "w": round(float(ln.get("linewidth") or ln.get("stroke_width") or 0), 2),
+                          "angle": round(math.degrees(math.atan2(y0 - y1, x1 - x0)) % 180, 2),
                           "orth": abs(x1 - x0) < 0.5 or abs(y1 - y0) < 0.5})
         curves = []
         for cv in pg.curves:
@@ -215,10 +219,33 @@ def vectors(pdf_path: str, page: int, min_len: float = 8.0) -> dict:
     widths: dict[float, int] = {}
     for ln in lines:
         widths[ln["w"]] = widths.get(ln["w"], 0) + 1
-    return {"page": page, "n_lines": len(lines), "stroke_widths": dict(sorted(widths.items())),
+    return {"page": page, "wall_directions": _directions(lines), "n_lines": len(lines), "stroke_widths": dict(sorted(widths.items())),
             "n_curves": len(curves), "lines": lines, "curves": curves, "words": words, "dimension_words": dims,
             "note": "curves include arcs and filled shapes (door swings, north arrow): an arrow is a small filled "
                     "curve; its bearing is the direction from the curve's base to its tip"}
+
+
+def _directions(lines, n: int = 8) -> list[dict]:
+    """Dominant directions of the heavier line work (wall candidates), in degrees counter-clockwise from the page's
+    x axis. Anything other than 0/90 means a skewed wing: define a `frames` entry for it in building.json."""
+    pens = sorted({ln["w"] for ln in lines if ln["w"] > 0})
+    if not pens:
+        return []
+    total = sum(ln["len"] for ln in lines if ln["w"] > 0)
+    keep, cut = 0.0, pens[-1]
+    for w in reversed(pens):  # heaviest pens that together hold at least 15 % of the length
+        keep += sum(ln["len"] for ln in lines if ln["w"] == w)
+        cut = w
+        if keep >= 0.15 * total:
+            break
+    bins: dict[int, list] = {}
+    for ln in lines:
+        if ln["w"] >= cut:
+            bins.setdefault(round(ln["angle"]) % 180, []).append(ln)
+    out = [{"angle_deg": round(sum(x["len"] * (x["angle"] - 180 * (a == 0 and x["angle"] > 90)) for x in g)
+                               / sum(x["len"] for x in g), 2),
+            "length_pt": round(sum(x["len"] for x in g))} for a, g in bins.items()]
+    return sorted(out, key=lambda d: -d["length_pt"])[:n]
 
 
 def _rect_edges(r):

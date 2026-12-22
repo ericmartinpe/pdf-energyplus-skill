@@ -22,6 +22,7 @@ category. Their values only make the file simulate; they are not design values.
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 
 from shapely.geometry import Polygon
@@ -31,6 +32,7 @@ from .model import Building
 
 SURFACE_TYPE = {"wall": "Wall", "floor": "Floor", "ceiling": "Ceiling", "roof": "Roof"}
 OPENINGS = ("window", "door", "skylight")
+NOT_HEAT_TRANSFER = OPENINGS + ("shading",)
 # nominal RSI (m2K/W) of the placeholder layers, only so the file simulates; not design values
 PLACEHOLDER_RSI = {"wall": 2.5, "roof": 4.0, "ceiling": 4.0, "floor": 2.0, "ground": 1.0, "interior": 0.3}
 PLACEHOLDER_GLAZING = {"u_factor": 2.0, "solar_heat_gain_coefficient": 0.4}
@@ -47,10 +49,6 @@ def _nomass(rsi: float) -> dict:
 
 def _name(s: str) -> str:
     return str(s).replace(",", "_").replace(";", "_").replace("!", "_")
-
-
-def _vkey(v) -> tuple:
-    return tuple(sorted((round(x, 3), round(y, 3), round(z, 3)) for x, y, z in v))
 
 
 def _vertices(v) -> list[dict]:
@@ -116,8 +114,8 @@ def _pair_partitions(surfaces: list[Surface], verts: dict[str, list]) -> dict[st
 
     def same(a: Surface, c: Surface) -> bool:
         va, vc = verts[a.id], verts[c.id]
-        if a.kind == "wall":
-            return _vkey(va) == _vkey(vc)
+        if a.kind == "wall":  # compared by distance: rounded keys fail when a coordinate sits on a rounding edge
+            return len(va) == len(vc) and all(min(math.dist(p, q) for q in vc) < 0.003 for p in va)
         # floors/ceilings: same height and same plan polygon (vertex count may differ by collinear points)
         if abs(va[0][2] - vc[0][2]) > 0.001:
             return False
@@ -133,6 +131,9 @@ def _pair_partitions(surfaces: list[Surface], verts: dict[str, list]) -> dict[st
                           and same(s, o)), None)
             if other is not None:
                 pairs[s.id], pairs[other.id] = other.id, s.id
+                # EnergyPlus requires the same vertices on both sides; dropping collinear points can keep a
+                # different number on each
+                verts[other.id] = list(reversed(verts[s.id]))
     return pairs
 
 
@@ -152,8 +153,8 @@ def build(b: Building, geo: dict, version: str = "25.2") -> tuple[dict, list[str
         "Zone": {}, "BuildingSurface:Detailed": {}, "FenestrationSurface:Detailed": {},
     }
 
-    def construction(category: str, kind: str) -> str:
-        name = f"PH {category}"
+    def construction(category: str, kind: str, tag: str = "") -> str:
+        name = _name(f"PH {category} {tag}".strip())
         if name in ep["Construction"]:
             return name
         if kind in ("window", "skylight", "glass_door"):
@@ -188,7 +189,7 @@ def build(b: Building, geo: dict, version: str = "25.2") -> tuple[dict, list[str
         # volume and floor area are left for EnergyPlus to calculate from the surfaces
         ep["Zone"][_name(z)] = {"part_of_total_floor_area": "Yes" if v.get("conditioned") else "No"}
 
-    verts = {s.id: s.vertices if s.kind in OPENINGS else _drop_collinear(s.vertices) for s in surfaces}
+    verts = {s.id: s.vertices if s.kind in NOT_HEAT_TRANSFER else _drop_collinear(s.vertices) for s in surfaces}
     lifted = _lift_ceilings(b, surfaces, verts)
     if lifted:
         notes.append(f"{lifted} ceilings under another room raised to that room's floor (floor framing in the lower zone)")
@@ -196,7 +197,7 @@ def build(b: Building, geo: dict, version: str = "25.2") -> tuple[dict, list[str
     unpaired = 0
     host_names: dict[str, str] = {}
     for s in surfaces:
-        if s.kind in OPENINGS:
+        if s.kind in NOT_HEAT_TRANSFER:
             continue
         common = {"surface_type": SURFACE_TYPE[s.kind], "zone_name": _name(s.zone)}
         if s.boundary == "foundation":
@@ -262,7 +263,7 @@ def build(b: Building, geo: dict, version: str = "25.2") -> tuple[dict, list[str
             ftype = "Door"
         else:
             ftype = "Window"
-        cname = construction(s.category, s.category if s.category in ("glass_door", "door") else s.kind)
+        cname = construction(s.category, s.category if s.category in ("glass_door", "door") else s.kind, s.tag)
         rec = {"surface_type": ftype, "construction_name": cname, "building_surface_name": host_names[host.id],
                "multiplier": 1, "number_of_vertices": len(ov), **_flat_vertices(ov)}
         partner_id = host.other_side if host.boundary == "zone" else pairs.get(host.id)
@@ -274,6 +275,20 @@ def build(b: Building, geo: dict, version: str = "25.2") -> tuple[dict, list[str
                 **rec, "building_surface_name": _name(partner_id), "outside_boundary_condition_object": _name(s.id),
                 **_flat_vertices(list(reversed(ov)))}
         ep["FenestrationSurface:Detailed"][_name(s.id)] = rec
+
+    shades = [s for s in surfaces if s.kind == "shading"]
+    for s in shades:
+        rec = {"number_of_vertices": len(s.vertices), "vertices": _vertices(s.vertices)}
+        if s.transmittance > 0:
+            sched = f"Shading transmittance {s.transmittance:g}"
+            ep["ScheduleTypeLimits"] = {"Fraction": {"lower_limit_value": 0.0, "upper_limit_value": 1.0,
+                                                     "numeric_type": "Continuous"}}
+            ep.setdefault("Schedule:Constant", {})[sched] = {"schedule_type_limits_name": "Fraction",
+                                                             "hourly_value": s.transmittance}
+            rec["transmittance_schedule_name"] = sched
+        ep.setdefault("Shading:Building:Detailed", {})[_name(s.id)] = rec
+    if shades:
+        notes.append(f"{len(shades)} building shading surfaces")
 
     ep = {k: v for k, v in ep.items() if v}
     return ep, notes

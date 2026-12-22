@@ -23,6 +23,10 @@ plans.pdf ──► takeoff (Claude reads the plans; tools calibrate, crop, meas
   - Modelled areas are reconciled with the whole-building, per-level and per-room areas printed on the plans.
   - The model is drawn over the plan pages, and 3D/top-view previews are produced.
   - **You confirm the geometry before the epJSON is written.**
+- **Commercial and sloping sites.**
+  - skewed wings, entered in their own grid coordinates;
+  - a ground line along each wall, which splits it into outdoor and ground-contact parts;
+  - roof overhangs, decks and canopies as `Shading:Building:Detailed`.
 - **The epJSON.**
   - one `Zone` per room, plus generated attic and crawlspace zones;
   - `BuildingSurface:Detailed` walls, floors, ceilings and roofs, set to outdoors, ground, or paired with the matching surface of the neighbouring zone; basement walls are split at grade;
@@ -38,7 +42,7 @@ plans.pdf ──► takeoff (Claude reads the plans; tools calibrate, crop, meas
 
 Requirements:
 - [uv](https://docs.astral.sh/uv/);
-- optional: [EnergyPlus](https://energyplus.net/downloads), to validate the output and to save it as IDF;
+- optional: [EnergyPlus](https://energyplus.net/downloads), to validate the output and to save it as IDF. Without an installation, `uv run --with pyenergyplus-lbnl==25.2.0 scripts/pdf2epjson.py ...` uses the pip build;
 - optional: Edge or Chrome, for PNG previews.
 
 Developed and tested on Windows 11.
@@ -72,7 +76,8 @@ The skill's command-line tools (`uv run scripts/pdf2epjson.py <command>`, `-h` f
 - Roof sections are rectangles; valleys aren't modelled.
 - When a garage slab is lower than the house floor, the strip of wall between the two levels isn't generated. EnergyPlus reports the garage zone as not fully enclosed and computes its volume from floor area and height.
 - Cathedral and flat roofs are written flat at ceiling height.
-- Opening the 3D viewer needs internet access (three.js from a CDN).
+- Opening the 3D viewer needs internet access (three.js from a CDN), unless `PDF2EPJSON_THREE` pointed to a local copy of the npm package `three@0.169.0` when it was written.
+- Ground lines (`grade`) apply to levels at or above z = 0; basements are split at a flat grade.
 
 ## Development
 

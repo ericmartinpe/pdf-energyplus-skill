@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import math
 
+from shapely.affinity import rotate
 from shapely.geometry import Polygon
 from shapely.ops import unary_union
 
@@ -109,7 +110,11 @@ def check(b: Building, geo: dict) -> dict:
                                 "(usually the overall), tell the user, and record it as the chain's 'resolution'")
         if ch.get("axis") in ("x", "y") and total is not None:
             lv = ch.get("level") or above_grade[0].id
-            polys = [Polygon(r.polygon) for r in b.rooms if r.level == lv]
+            only = ch.get("rooms")  # a chain that spans one wing only
+            polys = [Polygon(r.polygon) for r in b.rooms if r.level == lv and (not only or r.id in only)]
+            fr = (b.raw.get("frames") or {}).get(ch.get("frame"))
+            if fr:  # skewed wing: measure along the frame's own axes
+                polys = [rotate(p, -float(fr["angle_deg"]), origin=(0, 0)) for p in polys]
             if polys:
                 minx, miny, maxx, maxy = unary_union(polys).bounds
                 span = (maxx - minx if ch["axis"] == "x" else maxy - miny) / k
@@ -149,7 +154,7 @@ def check(b: Building, geo: dict) -> dict:
     for r in b.rooms:
         if r.type == "bedroom" and r.id not in rooms_with_windows:
             warnings.append(f"bedroom {r.id} has no window (egress windows are normally required): check the plan")
-    ext_rooms = {s.room for s in geo["surfaces"] if s.category in ("wall_exterior", "wall_basement")}
+    ext_rooms = {s.room for s in geo["surfaces"] if s.category in ("wall_exterior", "wall_basement", "wall_below_grade")}
     for r in b.rooms:
         if r.conditioned and r.id not in ext_rooms and zones[r.id]["floor_area"] > 14.0:
             warnings.append(f"room {r.id} has no exterior wall; confirm it is interior")

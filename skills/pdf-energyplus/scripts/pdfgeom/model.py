@@ -6,6 +6,7 @@ collected and reported together so the agent can fix them in one pass.
 
 from __future__ import annotations
 
+import copy
 import json
 import math
 import re
@@ -84,6 +85,8 @@ class Building:
     foundation: dict
     attic: dict
     warnings: list[str] = field(default_factory=list)
+    grade: list[dict] = field(default_factory=list)  # [{"line": [(x, y)], "z": [z]}], m
+    shading: list[dict] = field(default_factory=list)  # see building-schema.md, m
 
     def level(self, lid: str) -> Level:
         return next(lv for lv in self.levels if lv.id == lid)
@@ -124,12 +127,50 @@ def _snap(v: float, grid=0.0001) -> float:
     return round(v / grid) * grid
 
 
+def _is_point(v) -> bool:
+    return (isinstance(v, list) and len(v) == 3 and isinstance(v[2], str)
+            and all(isinstance(c, (int, float)) and not isinstance(c, bool) for c in v[:2]))
+
+
+def resolve_frames(raw: dict) -> dict:
+    """Return a copy of building.json with every framed point [u, v, "FRAME"] turned into plan [x, y].
+
+    `frames`: {"C": {"origin": [x, y], "angle_deg": 13}}: the frame's u axis is rotated angle_deg
+    counter-clockwise from the plan x axis, v is 90 degrees counter-clockwise from u.
+    """
+    raw = copy.deepcopy(raw)
+    frames = raw.get("frames") or {}
+
+    def pt(p):
+        f = frames.get(p[2])
+        if f is None:
+            raise ModelError([f"point {p}: frame '{p[2]}' is not defined in \"frames\""])
+        t = math.radians(float(f["angle_deg"]))
+        ox, oy = f["origin"]
+        return [ox + p[0] * math.cos(t) - p[1] * math.sin(t), oy + p[0] * math.sin(t) + p[1] * math.cos(t)]
+
+    def walk(v):
+        if _is_point(v):
+            return pt(v)
+        if isinstance(v, list):
+            return [walk(x) for x in v]
+        if isinstance(v, dict):
+            return {k: walk(x) for k, x in v.items()}
+        return v
+
+    for key in ("rooms", "openings", "grade", "shading", "attic"):
+        if key in raw:
+            raw[key] = walk(raw[key])
+    return raw
+
+
 def load(path_or_dict) -> Building:
     if isinstance(path_or_dict, (str, Path)):
         path = Path(path_or_dict)
         raw = json.loads(path.read_text(encoding="utf-8"))
     else:
         path, raw = None, path_or_dict
+    raw = resolve_frames(raw)
     errs: list[str] = []
     warns: list[str] = []
 
@@ -257,6 +298,8 @@ def load(path_or_dict) -> Building:
             foundation[key] = float(foundation[key]) * k
     attic = dict(raw.get("attic") or {})
     try:
+        if attic.get("roof_pitch") is None and not any(r.ceiling in ("attic", "cathedral") for r in rooms):
+            attic["roof_pitch"] = 0.0  # all roofs are flat: there is no pitch to read
         attic["roof_pitch"] = float(attic.get("roof_pitch"))
         if not 0 <= attic["roof_pitch"] <= 24:
             raise ValueError
@@ -270,9 +313,37 @@ def load(path_or_dict) -> Building:
             secs.append(s)
         attic["roof_sections"] = secs
 
+    grade = []
+    for i, g in enumerate(raw.get("grade") or []):
+        line, z = g.get("line") or [], g.get("z") or []
+        if len(line) < 2 or len(line) != len(z):
+            errs.append(f"grade[{i}]: needs a 'line' of at least 2 points and one 'z' per point")
+            continue
+        grade.append({"line": [(float(x) * k, float(y) * k) for x, y in line], "z": [float(v) * k for v in z]})
+    shading = []
+    for i, s in enumerate(raw.get("shading") or []):
+        sid = s.get("id", f"shade_{i + 1}")
+        tau = float(s.get("transmittance", 0.0))
+        if not 0 <= tau <= 1:
+            errs.append(f"shading {sid}: transmittance must be between 0 and 1")
+        rec = {"id": sid, "transmittance": tau, "src": s.get("src", "")}
+        if s.get("vertices"):
+            rec["vertices"] = [tuple(float(c) * k for c in v) for v in s["vertices"]]
+        elif s.get("polygon") and s.get("z") is not None:
+            rec.update(polygon=[(float(x) * k, float(y) * k) for x, y in s["polygon"]], z=float(s["z"]) * k,
+                       holes=[[(float(x) * k, float(y) * k) for x, y in h] for h in s.get("holes") or []],
+                       subtract_levels=list(s.get("subtract_levels") or []))
+            for lid in rec["subtract_levels"]:
+                if lid not in level_ids:
+                    errs.append(f"shading {sid}: level '{lid}' not defined")
+        else:
+            errs.append(f"shading {sid}: give 'polygon' and 'z' (horizontal) or 'vertices' ([x, y, z] each)")
+            continue
+        shading.append(rec)
+
     if errs:
         raise ModelError(errs)
     b = Building(path, raw, units, proj.get("name", "project"), north, levels, rooms, openings, foundation, attic,
-                 warns)
+                 warns, grade, shading)
     return b
 

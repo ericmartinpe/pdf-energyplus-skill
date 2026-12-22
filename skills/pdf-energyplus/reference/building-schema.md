@@ -18,9 +18,44 @@ One file per project describes the building's geometry. `pdf2epjson.py` turns it
   "project": {"name": "...", "north_arrow_deg": 0},
   "source": {...}, "levels": [...], "rooms": [...], "openings": [...],
   "foundation": {...}, "attic": {...},
+  "frames": {...}, "grade": [...], "shading": [...],     // optional: skewed wings, sloping sites, overhangs
   "assumptions": [{"item": "...", "value": "...", "basis": "..."}]
 }
 ```
+
+## frames (skewed wings)
+
+```jsonc
+"frames": {"C": {"origin": [0, 0], "angle_deg": 13}}   // u axis 13 degrees counter-clockwise from the plan x axis
+```
+
+Any point in `rooms`, `openings`, `grade` or `shading` may be written `[u, v, "C"]` instead of `[x, y]`. Put the origin on a grid intersection, so the coordinates read as grid dimensions. Where wings with different angles meet, calculate the intersection of the two wall lines and use that same point in every room that touches it.
+
+## grade (sloping sites)
+
+```jsonc
+"grade": [{"line": [[0,0],[27,0],[27,0],[62,0],[100,0]], "z": [0, 0, 2.5, 2.9, 14.5], "src": "A-302/7 ground line"}]
+```
+
+- Ground height along the exterior walls, one `z` per point, in plan units above z = 0. Repeat a point for a step.
+- A line applies to exterior walls that run along it (within 0.5 m and about 5 degrees). Walls without one see ground at z = 0.
+- The wall is split at the ground line: the part above is Outdoors, the part below is `wall_below_grade` with Ground. Pieces are rectangles, trapezoids or triangles.
+- Sills are still measured from the room floor. An opening that reaches below the ground line is raised, with a warning.
+- Use it for above-grade levels. Levels with a negative elevation keep the flat split at z = 0.
+
+## shading (overhangs, canopies, decks)
+
+```jsonc
+"shading": [
+  {"id": "Eave", "polygon": [[-3,-3],[53,-3],[53,33],[-3,33]], "z": 29, "subtract_levels": ["L2"], "holes": [], "src": "A-103"},
+  {"id": "Trellis", "polygon": [...], "z": 29, "transmittance": 0.5, "src": "assumed"},
+  {"id": "Fin", "vertices": [[0,0,0],[0,-2,0],[0,-2,9],[0,0,9]]}
+]
+```
+
+- Draw the whole roof or deck outline and name the levels to cut out in `subtract_levels`; only the overhang is written, in convex pieces.
+- Written as `Shading:Building:Detailed`. `transmittance` (0 to 1, default 0) becomes a constant schedule.
+- Movable shutters and blinds aren't fixed geometry: leave them out and tell the user.
 
 ## source (for QA)
 
@@ -41,6 +76,7 @@ One file per project describes the building's geometry. `pdf2epjson.py` turns it
 ```
 
 - Add `"resolution": "used the 48'-0\" overall"` to any chain whose parts don't add up, once you and the user have decided.
+- `"frame": "C"` measures `axis` along that frame, and `"rooms": [...]` limits the check to one wing.
 - Chains without `level` are checked against the lowest above-grade level.
 - Chain parts and totals may be numbers (plan units) or strings such as `12'-6"` or `3.6m`.
 - `calibrations` drive `pdf2epjson.py overlay`, which draws the model on the page.
@@ -94,6 +130,7 @@ Each room becomes one EnergyPlus `Zone`, named by its `id`.
 - US window tags such as `4030` mean **width first**: 4'-0" wide × 3'-0" high.
 - Skylights need a room with a `cathedral` or `flat_roof` ceiling.
 - `product` is not needed. Every opening gets the placeholder construction of its kind.
+- `construction` (optional) keeps glazing types apart: `"construction": "GL2"` gives `PH window GL2`.
 
 ## foundation and attic
 
@@ -107,7 +144,7 @@ Each room becomes one EnergyPlus `Zone`, named by its `id`.
 - `foundation.type` is required: there is no default. Read it from the foundation plan. Use `basement` when the lowest level is a full basement; its floors are slabs either way.
 - **Basements are levels**, not a foundation type. Put their rooms on a level with a negative elevation. Their exterior walls are split at grade in the epJSON: Outdoors above, Ground below.
 - A crawlspace becomes its own zone (`crawlspace`), running from `-depth_below_grade` up to the lowest level's elevation.
-- `roof_pitch` is the rise per 12 run. It is required: there is no default.
+- `roof_pitch` is the rise per 12 run. It is required when any room has an `attic` or `cathedral` ceiling; there is no default. Leave `attic` out when every roof is `flat_roof`.
 - `roof_sections` is optional:
   - if it is omitted, the attic footprint is split into rectangles, each with a hip roof;
   - `type` can be `hip`, `gable`, `shed` or `flat`;
@@ -126,6 +163,8 @@ Each room becomes one EnergyPlus `Zone`, named by its `id`.
 | slab, below-grade part of a foundation wall | `BuildingSurface:Detailed`, Ground |
 | shared wall, floor/ceiling between rooms, walls and ceilings to garage, attic or crawlspace | `BuildingSurface:Detailed` pairs, Surface (each names the other) |
 | opening | `FenestrationSurface:Detailed`, mirrored onto the partner surface when its wall is interzone |
+| exterior wall along a `grade` line | split into Outdoors and Ground parts |
+| shading | `Shading:Building:Detailed`, with a transmittance schedule if not opaque |
 | surface category | placeholder `Construction` `PH <category>` |
 
 Surface names are the generated ids (`living_wall1`, `bed_slab1`, `attic_roof2`, …). Foundation walls get `_ag` and `_bg` suffixes for the parts above and below grade.
