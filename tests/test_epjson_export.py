@@ -89,7 +89,7 @@ def test_no_collinear_vertices():
 
 
 @pytest.mark.engines
-@pytest.mark.skipif(project.energyplus_exe() is None, reason="EnergyPlus not found (set PDF2EPJSON_ENERGYPLUS)")
+@pytest.mark.skipif(project.energyplus_cmd() is None, reason="EnergyPlus not found (set PDF2EPJSON_ENERGYPLUS)")
 @pytest.mark.parametrize("path", [EXAMPLE, THREE_LEVEL])
 def test_energyplus_accepts_export(tmp_path, path):
     (tmp_path / "building.json").write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
@@ -101,13 +101,13 @@ def test_energyplus_accepts_export(tmp_path, path):
 
 
 @pytest.mark.engines
-@pytest.mark.skipif(project.energyplus_exe() is None, reason="EnergyPlus not found (set PDF2EPJSON_ENERGYPLUS)")
+@pytest.mark.skipif(project.energyplus_cmd() is None, reason="EnergyPlus not found (set PDF2EPJSON_ENERGYPLUS)")
 def test_idf_is_a_lossless_copy_of_the_epjson(tmp_path):
     import json
     import subprocess
 
-    exe = project.energyplus_exe()
-    version = project.energyplus_version(exe)
+    cmd = project.energyplus_cmd()
+    version = project.energyplus_version(cmd)
     (tmp_path / "building.json").write_text(EXAMPLE.read_text(encoding="utf-8"), encoding="utf-8")
     ep_path = Path(project.export(tmp_path, version=version)["epjson"])
     res = project.to_idf(ep_path)
@@ -117,7 +117,7 @@ def test_idf_is_a_lossless_copy_of_the_epjson(tmp_path):
     assert sorted(p.name for p in ep_path.parent.iterdir()) == sorted([ep_path.name, idf.name])  # no eplusout.*
     # converting the IDF back gives the same objects
     back = tmp_path / "back"
-    subprocess.run([str(exe), "--convert-only", "--output-directory", str(back), str(idf)], capture_output=True)
+    subprocess.run([*cmd, "--convert-only", "--output-directory", str(back), str(idf)], capture_output=True)
 
     def norm(x):
         if isinstance(x, dict):
@@ -130,7 +130,7 @@ def test_idf_is_a_lossless_copy_of_the_epjson(tmp_path):
 
 
 @pytest.mark.engines
-@pytest.mark.skipif(project.energyplus_exe() is None, reason="EnergyPlus not found (set PDF2EPJSON_ENERGYPLUS)")
+@pytest.mark.skipif(project.energyplus_cmd() is None, reason="EnergyPlus not found (set PDF2EPJSON_ENERGYPLUS)")
 def test_idf_refuses_a_version_mismatch(tmp_path):
     (tmp_path / "building.json").write_text(EXAMPLE.read_text(encoding="utf-8"), encoding="utf-8")
     ep_path = Path(project.export(tmp_path, version="8.9")["epjson"])

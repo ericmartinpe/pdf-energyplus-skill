@@ -92,6 +92,20 @@ uv run scripts/pdf2epjson.py pdf-measure --calib-points "158.4,166;462.6,166" --
 
 `north_arrow_deg` is the clockwise angle of the arrow from the top of the sheet. If there is no arrow, **ask**; never assume. It becomes the epJSON `Building` north axis, so it sets the azimuth of every surface.
 
+**Plan north or true north?** An arrow that points exactly up on every sheet is usually plan north. If the site plan or survey prints property-line bearings, compare a long line's bearing with its drawn angle: rotation = printed azimuth − drawn azimuth (clockwise from sheet-up). Real example: S 89°19'29" E (azimuth 90.7°) was drawn at 85.6°, so sheet-up faces 5.1° and `north_arrow_deg` is −5.1. Check two or three lines; they should agree. Tell the user which north you used.
+
+## Commercial and sloping-site plans
+
+1. **Which building?** Sets often hold several. Use the site plan and sheet titles, and exclude the others.
+2. **Skewed wings.** `wall_directions` from `pdf-vectors` gives the angles. Define a `frames` entry per wing with its origin on a grid intersection.
+3. **Sheets are not registered.** The same grid sits at different page points on each level's sheet. Read two grid bubbles per sheet and give each its own `calibrations` origin.
+4. **Zone by thermal block** if the user wants a simplified model. Put the edges on real partitions. Use the same outline on both levels where their faces are within about 0.5 ft, or the model fills with slivers. Keep real overhangs.
+5. **Ground line.** Read it from every elevation and section into `grade`. Retaining walls drawn with earth behind them in section are buried, even if no elevation shows them.
+6. **Storefronts.** Locate the tag on the elevation using the grid lines. Take sizes from the schedule and count vision glass only: exclude insulated metal panels, louvers and hollow-metal doors. Merge lites with the same sill and head into one window; keep fritted or translucent bands as a separate `construction`. Glazing legends can contradict the finish schedule: tell the user.
+7. **Doors** come from the door schedule: full-lite aluminium doors are `glass_door`, flush doors are `door`. Interior elevations show whether overhead doors are glazed.
+8. **Overhangs.** Trace the roof plan's outer edge and the deck edges into `shading`.
+9. **Area check.** If no sheet prints areas, use a published figure as a sanity check and say where it came from.
+
 ## 9. QA gates: do not skip
 
 ```bash
@@ -114,5 +128,6 @@ uv run scripts/pdf2epjson.py overlay <project>                 # model drawn on 
 | Interior dimensions for exterior walls | Gross wall and floor areas low by 3–5% | Tile to the outside face; reconcile stated area |
 | Forgetting the band joist and floor framing on multi-storey houses | Wall area low | Levels use floor_to_floor |
 | Missing garage/house adjacency | The wall to the garage becomes an exterior wall or a room-to-room partition | Tile the garage as an unconditioned room |
+| Aligning two levels by page position | The upper floor is shifted by several feet | Give each sheet its own origin from the grid bubbles |
 | Assuming north is up | Every surface azimuth wrong | Read the arrow or ask |
 | Treating a vaulted room as a flat ceiling under the attic | Wrong roof, attic zone and room volume | Check sections for a ridge beam or rafter insulation |

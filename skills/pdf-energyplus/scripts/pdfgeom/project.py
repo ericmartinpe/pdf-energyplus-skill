@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import glob
+import importlib.util
 import json
 import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -113,6 +115,23 @@ def energyplus_exe() -> Path | None:
     return None
 
 
+_PIP_RUNNER = ("import sys\nfrom pyenergyplus.api import EnergyPlusAPI\napi = EnergyPlusAPI()\n"
+               "a = sys.argv[1:]\n"
+               "if a == ['--version']: print('EnergyPlus, Version', api.functional.ep_version()); sys.exit(0)\n"
+               "sys.exit(api.runtime.run_energyplus(api.state_manager.new_state(), a))\n")
+
+
+def energyplus_cmd() -> list[str] | None:
+    """Command prefix that runs EnergyPlus: an installed executable, else the pip package `pyenergyplus-lbnl`
+    (`uv run --with pyenergyplus-lbnl==25.2.0 scripts/pdf2epjson.py ...`), else None."""
+    exe = energyplus_exe()
+    if exe:
+        return [str(exe)]
+    if not os.environ.get("PDF2EPJSON_ENERGYPLUS") and importlib.util.find_spec("pyenergyplus"):
+        return [sys.executable, "-c", _PIP_RUNNER]
+    return None
+
+
 def _version_key(path: str) -> tuple:
     return tuple(int(n) for n in re.findall(r"\d+", Path(path).name))
 
@@ -157,9 +176,10 @@ def _messages(err: str) -> list[tuple[str, str]]:
 
 def validate(path: Path) -> dict:
     """Run EnergyPlus on a copy of the file with a temporary design day and report its errors."""
-    exe = energyplus_exe()
-    if not exe:
-        return {"ok": None, "error": "EnergyPlus not found: install it, or set PDF2EPJSON_ENERGYPLUS to energyplus(.exe)"}
+    cmd = energyplus_cmd()
+    exe = cmd and (cmd[0] if len(cmd) == 1 else "pip package pyenergyplus-lbnl")
+    if not cmd:
+        return {"ok": None, "error": "EnergyPlus not found: install it, add `--with pyenergyplus-lbnl==25.2.0` to `uv run`, or set PDF2EPJSON_ENERGYPLUS to energyplus(.exe)"}
     ep = json.loads(path.read_text(encoding="utf-8"))
     for key in ("SimulationControl", "Timestep", "Site:Location", "SizingPeriod:DesignDay", "RunPeriod"):
         ep.pop(key, None)
@@ -168,7 +188,7 @@ def validate(path: Path) -> dict:
         tmp_in = Path(tmp) / "validate.epJSON"
         tmp_in.write_text(json.dumps(ep), encoding="utf-8")
         t0 = time.time()
-        r = subprocess.run([str(exe), "--output-directory", tmp, str(tmp_in)], capture_output=True, text=True,
+        r = subprocess.run([*cmd, "--output-directory", tmp, str(tmp_in)], capture_output=True, text=True,
                            timeout=600)
         err_file = Path(tmp) / "eplusout.err"
         err = err_file.read_text(encoding="utf-8", errors="replace") if err_file.exists() else ""
@@ -188,10 +208,10 @@ def validate(path: Path) -> dict:
                if version else {})}
 
 
-def energyplus_version(exe: Path) -> str | None:
+def energyplus_version(cmd: list[str]) -> str | None:
     """Major.minor of an EnergyPlus executable, e.g. "25.2"."""
     try:
-        r = subprocess.run([str(exe), "--version"], capture_output=True, text=True, timeout=60)
+        r = subprocess.run([*cmd, "--version"], capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.TimeoutExpired):
         return None
     m = re.search(r"Version (\d+)\.(\d+)", r.stdout + r.stderr)
@@ -208,20 +228,21 @@ def to_idf(path: Path, out: Path | None = None) -> dict:
 
     The epJSON stays the source of truth; the IDF is a converted copy written next to it by default.
     """
-    exe = energyplus_exe()
-    if not exe:
-        return {"ok": None, "error": "EnergyPlus not found: install it, or set PDF2EPJSON_ENERGYPLUS to the full path "
+    cmd = energyplus_cmd()
+    exe = cmd and (cmd[0] if len(cmd) == 1 else "pip package pyenergyplus-lbnl")
+    if not cmd:
+        return {"ok": None, "error": "EnergyPlus not found: install it, add `--with pyenergyplus-lbnl==25.2.0` to `uv run`, or set PDF2EPJSON_ENERGYPLUS to the full path "
                                      "of energyplus(.exe). The .epJSON is unchanged."}
     path = path.resolve()
     out = (out or path.with_suffix(".idf")).resolve()
-    ep_ver, f_ver = energyplus_version(exe), file_version(json.loads(path.read_text(encoding="utf-8")))
+    ep_ver, f_ver = energyplus_version(cmd), file_version(json.loads(path.read_text(encoding="utf-8")))
     if ep_ver and f_ver and ep_ver != f_ver:
         # EnergyPlus skips the conversion on a version mismatch (and still exits 0)
         return {"ok": False, "idf": None, "energyplus": str(exe), "energyplus_version": ep_ver, "file_version": f_ver,
                 "error": f"the file declares EnergyPlus {f_ver} but the local EnergyPlus is {ep_ver}, and EnergyPlus "
                          f"only converts files of its own version: re-export with `export --version {ep_ver} --idf`"}
     with tempfile.TemporaryDirectory() as tmp:
-        r = subprocess.run([str(exe), "--convert-only", "--output-directory", tmp, str(path)], capture_output=True,
+        r = subprocess.run([*cmd, "--convert-only", "--output-directory", tmp, str(path)], capture_output=True,
                            text=True, timeout=600)
         err_file = Path(tmp) / "eplusout.err"
         err = err_file.read_text(encoding="utf-8", errors="replace") if err_file.exists() else ""

@@ -16,7 +16,9 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
+from shapely import constrained_delaunay_triangles
 from shapely.geometry import LineString, MultiPolygon, Point, Polygon, box
+from shapely.geometry.polygon import orient as orient_polygon
 from shapely.ops import split, unary_union
 
 from .model import Building, ModelError, Room
@@ -48,6 +50,8 @@ class Surface:
     area_factor: float = 1.0  # true/plan area ratio (sloped cathedral roofs drawn flat)
     label: str = ""
     children: list[str] = field(default_factory=list)
+    tag: str = ""  # openings: suffix of the placeholder construction (e.g. a glazing type)
+    transmittance: float = 0.0  # shading surfaces
     profile: list = field(default_factory=list)  # walls: [(t0, t1, z_top)] along the base from vertices[1]
 
     @property
@@ -235,6 +239,119 @@ def _stepped_wall(p1, p2, z0, prof):
     return [top[-1], (x1, y1, z0), (x2, y2, z0)] + top[:-1]
 
 
+def _grade_breaks(p1, p2, grade) -> list[tuple[float, float, float, float]]:
+    """Ground height along the wall base p1 -> p2 from the `grade` lines: [(t0, t1, zg0, zg1)], sorted.
+
+    A grade line applies where it runs along the wall (within 0.5 m and parallel within about 5 degrees).
+    Stretches without a grade line are absent (the ground is then at z = 0).
+    """
+    L = math.dist(p1, p2)
+    ux, uy = (p2[0] - p1[0]) / L, (p2[1] - p1[1]) / L
+    out = []
+    for g in grade:
+        for a, c, za, zc in zip(g["line"], g["line"][1:], g["z"], g["z"][1:]):
+            ta, tc = ((q[0] - p1[0]) * ux + (q[1] - p1[1]) * uy for q in (a, c))
+            da, dc = (abs((q[0] - p1[0]) * uy - (q[1] - p1[1]) * ux) for q in (a, c))
+            if abs(tc - ta) < 1e-6 or max(da, dc) > 0.5 or abs(da - dc) > 0.09 * abs(tc - ta):
+                continue
+            if ta > tc:
+                ta, tc, za, zc = tc, ta, zc, za
+            lo, hi = max(0.0, ta), min(L, tc)
+            if hi - lo > TOL:
+                z = lambda t: za + (zc - za) * (t - ta) / (tc - ta)  # noqa: B023,E731
+                out.append((lo, hi, z(lo), z(hi)))
+    return sorted(out)
+
+
+def _split_at_grade(p1, p2, z0, prof, grade):
+    """Split a wall at the ground line. Returns [("outside" | "ground", vertices, base_length, z_top)] or
+    None when no ground touches the wall. Pieces are convex: rectangles, trapezoids or triangles."""
+    L = math.dist(p1, p2)
+    brk = _grade_breaks(p1, p2, grade)
+    if not any(max(zg0, zg1) > z0 + 0.01 for _, _, zg0, zg1 in brk):
+        return None
+    ux, uy = (p2[0] - p1[0]) / L, (p2[1] - p1[1]) / L
+    pt = lambda t, z: (p1[0] + ux * t, p1[1] + uy * t, z)  # noqa: E731
+    segs = brk + [(a, c, -1e3, -1e3) for a, c in _complement([(a, c) for a, c, _, _ in brk], L)]
+    parts = []
+    for ta, tc, z_top in prof:
+        for a, c, ga, gc in sorted(segs):
+            lo, hi = max(a, ta), min(c, tc)
+            if hi - lo < TOL:
+                continue
+            zg = lambda t: ga + (gc - ga) * (t - a) / (c - a)  # noqa: B023,E731
+            ts = [lo, hi]
+            for lim in (z0, z_top):  # cut where the ground line crosses the floor or the wall top
+                if (zg(lo) - lim) * (zg(hi) - lim) < 0:
+                    ts.append(a + (lim - ga) * (c - a) / (gc - ga))
+            ts.sort()
+            for t0, t1 in zip(ts, ts[1:]):
+                if t1 - t0 < TOL:
+                    continue
+                g0, g1 = (min(max(zg(t), z0), z_top) for t in (t0, t1))
+                if parts and parts[-1][4] == z_top and abs(parts[-1][1] - t0) < 1e-6 and \
+                        {round(v, 4) for v in (parts[-1][2], parts[-1][3], g0, g1)} in ({round(z0, 4)}, {round(z_top, 4)}):
+                    parts[-1] = (parts[-1][0], t1, *parts[-1][2:])  # same all-above / all-below stretch
+                else:
+                    parts.append((t0, t1, g0, g1, z_top))
+    out = []
+    for t0, t1, g0, g1, z_top in parts:
+        for bnd, (lo0, lo1, hi0, hi1) in (("outside", (g0, g1, z_top, z_top)), ("ground", (z0, z0, g0, g1))):
+            v = [pt(t0, hi0), pt(t0, lo0), pt(t1, lo1), pt(t1, hi1)]
+            ring = [q for i, q in enumerate(v) if math.dist(q, v[i - 1]) > 0.01]
+            if len(ring) < 3 or polygon_area_3d(ring) < MIN_AREA:
+                continue
+            out.append((bnd, ring, t1 - t0 if len(ring) == 4 else 0.0, z_top))
+    return out
+
+
+def _is_convex(ring) -> bool:
+    n = len(ring)
+    for i in range(n):
+        (ax, ay), (bx, by), (cx, cy) = ring[i - 1], ring[i], ring[(i + 1) % n]
+        cr = (bx - ax) * (cy - by) - (by - ay) * (cx - bx)
+        if cr < -1e-3 * max(math.dist(ring[i - 1], ring[i]) * math.dist(ring[i], ring[(i + 1) % n]), 1e-9):
+            return False
+    return True
+
+
+def convex_parts(geom, min_area=0.2) -> list[Polygon]:
+    """Convex pieces of a polygon (holes allowed): triangulate, then merge neighbours while convex."""
+    if geom.is_empty:
+        return []
+    if geom.geom_type != "Polygon":
+        return [p for g in geom.geoms if g.geom_type in ("Polygon", "MultiPolygon") for p in convex_parts(g, min_area)]
+    ccw = lambda p: list(orient_polygon(p).exterior.coords)[:-1]  # noqa: E731
+    if not geom.interiors and _is_convex(ccw(geom)):
+        return [geom] if geom.area >= min_area else []
+    rings = [ccw(t) for t in constrained_delaunay_triangles(geom).geoms]
+    key = lambda q: (round(q[0], 5), round(q[1], 5))  # noqa: E731
+    merged = True
+    while merged:
+        merged = False
+        best = None
+        edges = {}
+        for i, r in enumerate(rings):
+            for j in range(len(r)):
+                edges[(key(r[j]), key(r[(j + 1) % len(r)]))] = (i, j)
+        for (a, c), (i, j) in edges.items():
+            if (c, a) not in edges or edges[(c, a)][0] <= i:
+                continue
+            i2, j2 = edges[(c, a)]
+            r1, r2 = rings[i], rings[i2]
+            m = (r1[(j + 1) % len(r1):] + r1[:(j + 1) % len(r1)]) + \
+                (r2[(j2 + 1) % len(r2):] + r2[:(j2 + 1) % len(r2)])[1:-1]
+            if len(set(map(key, m))) == len(m) and _is_convex(m):
+                ln = math.dist(a, c)
+                if best is None or ln > best[0]:
+                    best = (ln, i, i2, m)
+        if best:
+            _, i, i2, m = best
+            rings = [r for n, r in enumerate(rings) if n not in (i, i2)] + [m]
+            merged = True
+    return [p for p in map(Polygon, rings) if p.area >= min_area]
+
+
 def _overlap_len(a: LineString, b: LineString, tol=TOL) -> float:
     """Length over which two segments are collinear and overlapping."""
     (x1, y1), (x2, y2) = a.coords
@@ -332,6 +449,14 @@ def build(b: Building) -> dict:
                         cat = "wall_garage_exterior" if r.type == "garage" else "wall_basement"
                     else:
                         cat = "wall_basement" if below else "wall_exterior"
+                    pieces_z = _split_at_grade(q1, q2, z0, prof, b.grade) if b.grade and not below else None
+                    if pieces_z:
+                        for bnd, v, base_len, z_top in pieces_z:
+                            add(category=cat if bnd == "outside" else "wall_below_grade", boundary=bnd,
+                                adjacent_zone=None, **{**common, "id": sid if v is pieces_z[0][1] else
+                                                       ids(f"{r.id}_wall"), "vertices": v,
+                                                       "profile": [(0.0, base_len, z_top)] if base_len else []})
+                        continue
                     s = add(category=cat, boundary="foundation" if cat == "wall_basement" else "outside",
                             adjacent_zone=None, **common)
                     if cat == "wall_basement":
@@ -477,7 +602,9 @@ def build(b: Building) -> dict:
             host.children.append(sk.id)
             host._child_areas.append(sk.area)
             continue
-        hosts = [s for s in surfaces if s.room == r.id and s.kind == "wall" and s.category in host_cats]
+        # triangular remainders above a sloping grade cannot host an opening
+        hosts = [s for s in surfaces if s.room == r.id and s.kind == "wall" and s.category in host_cats
+                 and math.dist(s.vertices[1][:2], s.vertices[2][:2]) > 0.1 and s.profile]
         if o.edge is not None:
             rawp = r.raw_polygon
             if not 0 <= o.edge < len(rawp):
@@ -516,7 +643,7 @@ def build(b: Building) -> dict:
             continue
         t = base.project(Point(o.at)) if o.at else L / 2
         t = min(max(t, o.width / 2 + margin), L - o.width / 2 - margin)
-        z0 = host.vertices[1][2]
+        z0 = room_z0(b.room(host.room))  # sills are measured from the room floor
         a_, c_ = t - o.width / 2, t + o.width / 2
         tops = [z for pa_, pc_, z in (host.profile or [(0.0, L, host.vertices[0][2])]) if pc_ > a_ and pa_ < c_]
         z1 = min(tops) if tops else host.vertices[0][2]
@@ -526,6 +653,13 @@ def build(b: Building) -> dict:
             warns.append(f"opening {o.id}: head at {top - z0:.2f} m exceeds wall height {z1 - z0:.2f} m; lowered to fit")
             top = z1 - margin
             bot = max(z0 + margin if o.kind == "window" else z0, top - o.height)
+        zga, zgc = host.vertices[1][2], host.vertices[2][2]  # wall base: the floor, or the ground above it
+        zg = max(zga + (zgc - zga) * q / L for q in (a_, c_))
+        if host.boundary == "outside" and bot < zg - 1e-6:
+            if zg - bot > 0.02:
+                warns.append(f"opening {o.id}: sill is {zg - bot:.2f} m below the ground line of wall {host.id}; "
+                             "raised to the ground. Check the grade line and the sill")
+            bot = zg
         (x1, y1), (x2, y2) = base.coords
         ux, uy = (x2 - x1) / L, (y2 - y1) / L
         a, c = t - o.width / 2, t + o.width / 2
@@ -534,14 +668,14 @@ def build(b: Building) -> dict:
         kind = "door" if o.kind == "door" else "window"
         op = add(id=o.id, zone=r.id, room=r.id, level=r.level, kind=kind, category=o.kind, boundary=host.boundary,
                  adjacent_zone=host.adjacent_zone, vertices=verts, azimuth=None, tilt=90.0,
-                 parent=host.id, label=o.label)
+                 parent=host.id, label=o.label, tag=str(o.raw.get("construction") or ""))
         for other_id in host.children:
             other = next(s for s in surfaces if s.id == other_id)
             oa = LineString([other.vertices[1][:2], other.vertices[2][:2]])
             ob = LineString([pa, pc])
             if oa.buffer(0.001).intersection(ob).length > 0.01:
                 zo = (other.vertices[1][2], other.vertices[0][2])
-                if not (top <= zo[0] or bot >= zo[1]):
+                if not (top <= zo[0] + 1e-3 or bot >= zo[1] - 1e-3):
                     warns.append(f"openings {other.id} and {o.id} overlap on wall {host.id}")
         host.children.append(op.id)
         host._child_areas.append(op.area)
@@ -666,6 +800,26 @@ def build(b: Building) -> dict:
             s.exposed_perimeter = per
         if s.category == "slab_crawlspace":
             s.exposed_perimeter = zones["crawlspace"]["perimeter"]
+
+    # ---------------- shading ----------------
+    for sh in b.shading:
+        rings = [sh["vertices"]] if sh.get("vertices") else []
+        if not rings:
+            area = Polygon(sh["polygon"], sh["holes"])
+            if not area.is_valid:
+                errs.append(f"shading {sh['id']}: polygon is self-intersecting")
+                continue
+            for lid in sh["subtract_levels"]:  # keep only what overhangs the rooms of that level
+                area = area.difference(unary_union([polys[r.id] for r in by_level.get(lid, [])]).buffer(
+                    0.005, join_style="mitre"))
+            area = area.buffer(-0.02, join_style="mitre").buffer(0.02, join_style="mitre")  # drop slivers
+            area = area.simplify(0.02)
+            rings = [_ring(p, sh["z"], up=True) for p in convex_parts(area)]
+        for i, v in enumerate(rings, 1):
+            s = add(id=f"{sh['id']}_{i}" if len(rings) > 1 else sh["id"], zone="", room=None, level=None,
+                    kind="shading", category="shading", boundary="none", adjacent_zone=None, vertices=v,
+                    azimuth=None, tilt=0.0, label=sh["src"])
+            s.transmittance = sh["transmittance"]
 
     if errs:
         raise ModelError(errs)

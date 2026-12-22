@@ -1,15 +1,20 @@
 """Self-contained interactive 3D viewer (single HTML file) of the exact surfaces written to the epJSON.
 
-three.js is loaded from the jsDelivr CDN at view time (internet needed to open the page).
+three.js is loaded from the jsDelivr CDN at view time (internet needed to open the page), or embedded in the file
+when PDF2EPJSON_THREE points to a local copy of the npm package three@0.169.0.
 """
 
 from __future__ import annotations
 
+import base64
 import json
+import os
 from pathlib import Path
 
 from .model import Building
 from .units import m2_to_ft2
+
+THREE_CDN = "https://cdn.jsdelivr.net/npm/three@0.169.0/"
 
 TYPE_COLORS = {
     "wall_exterior": "#d9a066", "wall_basement": "#8c7a6b", "wall_crawlspace": "#8c7a6b",
@@ -20,6 +25,7 @@ TYPE_COLORS = {
     "floor_crawlspace": "#b8a48c", "floor_exposed": "#a0522d", "floor_over_garage": "#c97b63",
     "floor_over_basement_unconditioned": "#c97b63", "floor_interior": "#ddd6c8", "slab": "#9e9e9e",
     "slab_garage": "#8f8f86", "slab_crawlspace": "#7d6f60", "attic_floor": "#e8dcb5", "crawl_ceiling": "#b8a48c",
+    "wall_below_grade": "#7d6f60", "shading": "#8f7bb0",
     "window": "#5fa8d3", "glass_door": "#5fa8d3", "skylight": "#5fa8d3", "door": "#6b4f3a",
 }
 
@@ -63,6 +69,7 @@ button { flex:1; padding:4px 6px; background:var(--bg); color:var(--ink); border
   <div class="sec"><b>{Show}</b><div id="levels"></div>
     <label><input type="checkbox" id="showRoof" checked> {Roof / attic}</label>
     <label><input type="checkbox" id="showCrawl" checked> {Crawlspace / foundation}</label>
+    <label><input type="checkbox" id="showShade" checked> {Shading}</label>
     <label><input type="checkbox" id="showInterior"> {Interior partitions}</label>
     <label><input type="checkbox" id="xray"> {X-ray (translucent)}</label>
     <label><input type="checkbox" id="labels" checked> {Room labels}</label>
@@ -108,7 +115,7 @@ function tri(verts) {
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
   return g;
 }
-const BOUNDARY = { outside:'#e07b39', ground:'#7d6f60', foundation:'#9c8b77', zone:'#c97b63', adiabatic:'#e8e4dc' };
+const BOUNDARY = { outside:'#e07b39', ground:'#7d6f60', foundation:'#9c8b77', zone:'#c97b63', adiabatic:'#e8e4dc', none:'#8f7bb0' };
 function colorFor(s, mode) {
   if (['window','glass_door','skylight'].includes(s.category)) return '#5fa8d3';
   if (mode === 'type') return DATA.typeColors[s.category] || '#bbbbbb';
@@ -125,10 +132,12 @@ for (const s of DATA.surfaces) {
   m.add(edges); root.add(m); meshes.push(m);
 }
 const box = new THREE.Box3().setFromObject(root); const ctr = box.getCenter(new THREE.Vector3()); const size = box.getSize(new THREE.Vector3()).length();
-function isoView() { controls.target.copy(ctr); camera.up.set(0, 1, 0); camera.position.set(ctr.x + size * .95, ctr.y + size * .8, ctr.z + size * 1.1); controls.update(); }
+function isoView() { controls.target.copy(ctr); camera.up.set(0, 1, 0); const f = new URLSearchParams(location.search).get('from');
+  const h = f ? { ne:[1,-1], nw:[-1,-1], sw:[-1,1], se:[.95,1.1] }[f] || [.95,1.1] : [.95,1.1];
+  camera.position.set(ctr.x + size * h[0] * .8, ctr.y + size * .62, ctr.z + size * h[1] * .8); controls.update(); }
 function topView() { controls.target.copy(ctr); camera.position.set(ctr.x, ctr.y + size * 1.6, ctr.z + 0.001); controls.update(); }
 camera.near = size / 200; camera.far = size * 20; camera.updateProjectionMatrix(); isoView();
-document.getElementById('top').onclick = () => { document.getElementById('showRoof').checked = false; refresh(); topView(); };
+document.getElementById('top').onclick = () => { document.getElementById('showRoof').checked = false; document.getElementById('showShade').checked = false; refresh(); topView(); };
 document.getElementById('iso').onclick = isoView;
 // room labels at each room's floor centroid (HTML overlay)
 const labels = [];
@@ -142,13 +151,14 @@ const lv = document.getElementById('levels'); const levelOn = {};
 for (const l of DATA.levels) { levelOn[l.id] = true; const el = document.createElement('label');
   el.innerHTML = `<input type="checkbox" checked data-l="${l.id}"> ${l.name}`; lv.appendChild(el); }
 lv.addEventListener('change', e => { levelOn[e.target.dataset.l] = e.target.checked; refresh(); });
-for (const id of ['mode','showRoof','showCrawl','showInterior','xray','labels','grade']) document.getElementById(id).addEventListener('change', refresh);
+for (const id of ['mode','showRoof','showCrawl','showShade','showInterior','xray','labels','grade']) document.getElementById(id).addEventListener('change', refresh);
 // grade plane (z = 0) so below-grade parts read correctly
 const gsize = box.getSize(new THREE.Vector3());
 const ground = new THREE.Mesh(new THREE.PlaneGeometry(gsize.x * 1.6, gsize.z * 1.6),
   new THREE.MeshStandardMaterial({ color: 0x7d9a5b, transparent: true, opacity: 0.35, side: THREE.DoubleSide, depthWrite: false }));
 ground.rotation.x = -Math.PI / 2; ground.position.set(ctr.x, 0, ctr.z); ground.visible = false; scene.add(ground);
 function visible(s) {
+  if (s.kind === 'shading') return document.getElementById('showShade').checked;
   const roofZone = s.zone.startsWith('attic') || s.kind === 'roof';
   if (roofZone && !document.getElementById('showRoof').checked) return false;
   if (s.zone === 'crawlspace' && !document.getElementById('showCrawl').checked) return false;
@@ -165,7 +175,7 @@ function legend(mode) {
 function refresh() {
   const mode = document.getElementById('mode').value; const xr = document.getElementById('xray').checked;
   for (const m of meshes) { const s = m.userData; m.visible = visible(s); m.material.color.set(colorFor(s, mode));
-    const glass = ['window','glass_door','skylight'].includes(s.category);
+    const glass = ['window','glass_door','skylight','shading'].includes(s.category);
     m.material.transparent = glass || xr; m.material.opacity = glass ? .55 : (xr ? .25 : 1); m.material.depthWrite = !(glass || xr); m.material.needsUpdate = true; }
   legend(mode);
   const show = document.getElementById('labels').checked;
@@ -174,7 +184,7 @@ function refresh() {
 }
 const Q = new URLSearchParams(location.search);
 if (Q.get('mode')) document.getElementById('mode').value = Q.get('mode');
-for (const [k, id] of [['roof', 'showRoof'], ['crawl', 'showCrawl'], ['interior', 'showInterior'], ['xray', 'xray'],
+for (const [k, id] of [['shade', 'showShade'], ['roof', 'showRoof'], ['crawl', 'showCrawl'], ['interior', 'showInterior'], ['xray', 'xray'],
                        ['labels', 'labels'], ['grade', 'grade']]) if (Q.has(k)) document.getElementById(id).checked = Q.get(k) === '1';
 const wanted = Q.get('level');
 if (wanted && DATA.levels.some(l => l.id === wanted || l.name === wanted)) { for (const l of DATA.levels) {
@@ -214,7 +224,7 @@ addEventListener('resize', resize); resize();
 
 
 LABELS = ("Colour by", "Surface type", "Boundary condition", "Show", "Roof / attic", "Crawlspace / foundation",
-          "Interior partitions", "X-ray (translucent)", "Room labels", "Grade plane", "Top view", "3D view", "Legend",
+          "Shading", "Interior partitions", "X-ray (translucent)", "Room labels", "Grade plane", "Top view", "3D view", "Legend",
           "Selection", "Click a surface.")  # {Label} placeholders in TEMPLATE
 
 
@@ -247,9 +257,22 @@ def build(b: Building, geo: dict, out_html: Path, subtitle: str = "") -> str:
         html = html.replace("{" + label + "}", _esc(label))
     html = (html.replace("__TITLE__", _esc(b.name)).replace("__SUBTITLE__", _esc(sub))
             .replace("__DATA__", json.dumps(data, separators=(",", ":"))))
+    three = os.environ.get("PDF2EPJSON_THREE")  # folder of the npm package `three`: embed it for offline viewing
+    if three:
+        for url, f in ((THREE_CDN + "build/three.module.min.js", "build/three.module.min.js"),
+                       (THREE_CDN + "examples/jsm/", None)):
+            if f:
+                html = html.replace(url, _data_uri(Path(three) / f))
+            else:
+                html = html.replace('"three/addons/":"' + url + '"', '"three/addons/controls/OrbitControls.js":"'
+                                    + _data_uri(Path(three) / "examples/jsm/controls/OrbitControls.js") + '"')
     out_html.parent.mkdir(parents=True, exist_ok=True)
     out_html.write_text(html, encoding="utf-8")
     return str(out_html)
+
+
+def _data_uri(js: Path) -> str:
+    return "data:text/javascript;base64," + base64.b64encode(js.read_bytes()).decode()
 
 
 def _esc(t: str) -> str:

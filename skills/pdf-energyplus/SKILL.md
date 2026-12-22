@@ -1,6 +1,6 @@
 ---
 name: pdf-energyplus
-description: Use when a user provides house or building plans (PDF, vector or scanned) and wants the building geometry as an EnergyPlus model — zones per room, walls, floors, roofs, windows and doors in .epJSON — as the starting point of an energy model.
+description: Use when a user provides house, school, office or other building plans (PDF, vector or scanned) and wants the building geometry as an EnergyPlus model — zones per room, walls, floors, roofs, windows and doors in .epJSON — as the starting point of an energy model.
 ---
 
 # Building geometry from plans to epJSON
@@ -16,6 +16,8 @@ Turn a set of plans into an EnergyPlus geometry model (`.epJSON`):
 The file has no weather, schedules, loads or HVAC.
 
 **Core principle:** every length must trace to a plan dimension or a user answer, and the user must confirm the geometry before you export it. Scale comes from dimension strings, never from the printed scale note.
+
+**Larger buildings.** When the user asks for a *simplified* model, or the building has more than about 20 rooms, group rooms into thermal zones (same level, use, exposure and HVAC type) and list which room numbers each zone holds. For skewed wings, sloping sites, overhangs and storefront schedules, read "Commercial and sloping-site plans" in `reference/plan-takeoff.md`.
 
 All tools: `uv run scripts/pdf2epjson.py <command>` (run from this skill's folder; `-h` on any command).
 
@@ -41,6 +43,7 @@ Each step has a gate. Don't pass a gate without meeting it.
    - epJSON and IDF: `export P --validate --idf`. The file then declares the local EnergyPlus version, because EnergyPlus only converts files of its own version. Tell the user which version that is (`idf.energyplus_version`).
    - Writes `out/<project>.epJSON` and `out/model3d.html` (the same surfaces), and `out/<project>.idf` with `--idf`.
    - `--validate` runs EnergyPlus on a temporary copy with a placeholder design day, if EnergyPlus is installed. Any `severe` error must be fixed. Explain each remaining warning to the user.
+   - No EnergyPlus installed? Use the pip build: `uv run --with pyenergyplus-lbnl==25.2.0 scripts/pdf2epjson.py export P --validate`.
    - Read `notes`: openings raised above grade, partitions left adiabatic, ceilings raised to the floor above.
    - If `idf.ok` is not true, give the user the `error`: usually EnergyPlus isn't installed or found. The `.epJSON` is still valid. If the user asks for an IDF later, run `to-idf out/<project>.epJSON`.
 5. **Deliver**: give the user:
@@ -55,7 +58,9 @@ Each step has a gate. Don't pass a gate without meeting it.
 | Never | Instead |
 |---|---|
 | Trust a printed scale note ("1/4" = 1'-0"") | Two-axis calibration on overall dimension strings (`pdf-measure --verify-*`) |
-| Assume north is up | Read the north arrow, or ask |
+| Assume north is up | Read the north arrow, or ask. A title-block arrow is often only *plan* north: check it against the property-line bearings on the site plan |
+| Treat a wall as fully above ground on a sloping site | Read the ground line on every elevation and section, and enter it as `grade` |
+| Model glazing as the storefront's overall size | Deduct the metal panels, louvers, spandrels and opaque doors shown in the schedule |
 | Export before the user confirms the geometry | Hard stop at step 3 |
 | Present placeholder constructions as real ones | Say they are `PH <category>` placeholders, only there so the file simulates |
 | Hide an EnergyPlus severe error or geometry warning | Fix it, or tell the user what it means |
@@ -68,14 +73,14 @@ Each step has a gate. Don't pass a gate without meeting it.
 | `init P --pdf F` | New project (PDF classified, pages rendered, starter `building.json`) |
 | `pdf-info F`, `pdf-render F --page N --crop x0,y0,x1,y1 --grid 10 --dpi 200 --out png` | Classify pages; readable crops with a point grid |
 | `pdf-profile F --page N --crop ... --axis x` | Exact positions of extension lines and wall faces on raster pages |
-| `pdf-vectors F --page N --out json` | Vector lines and positioned words (vector PDFs) |
+| `pdf-vectors F --page N --out json` | Vector lines with their angle, positioned words, and `wall_directions`: skewed wings show up as angles other than 0/90 |
 | `pdf-measure --calib-points ... --calib-length 48ft --verify-points ... --verify-length 36ft --origin ... --points ...` | Calibration with a second-axis check; page points → plan coordinates |
-| `check P`, `overlay P`, `preview-png P` | QA gates, model drawn over the plans, 3D/top-view PNGs |
+| `check P`, `overlay P`, `preview-png P` | QA gates, model drawn over the plans, 3D views from four corners and top-view PNGs |
 | `export P [--out F] [--version 25.2\|auto] [--validate] [--idf] [--force]` | Write the `.epJSON` and 3D viewer; `--idf` also saves an `.idf` |
 | `validate F.epJSON` | Run EnergyPlus on a copy and report severe errors and warnings |
 | `to-idf F.epJSON [--out F.idf]` | Convert an `.epJSON` to `.idf` with the local EnergyPlus |
 
-`validate` and `to-idf` find EnergyPlus in `PDF2EPJSON_ENERGYPLUS` (the path to `energyplus` or `energyplus.exe`), on the PATH, or in the installer's default folder (`C:\EnergyPlusV*`, `/usr/local/EnergyPlus-*`, `/Applications/EnergyPlus-*`). Without it, the `.epJSON` export still works; say the file wasn't validated and no IDF was saved.
+`validate` and `to-idf` find EnergyPlus in `PDF2EPJSON_ENERGYPLUS` (the path to `energyplus` or `energyplus.exe`), on the PATH, in the installer's default folder (`C:\EnergyPlusV*`, `/usr/local/EnergyPlus-*`, `/Applications/EnergyPlus-*`), or as the pip package `pyenergyplus-lbnl` in the running environment. Without it, the `.epJSON` export still works; say the file wasn't validated and no IDF was saved.
 
 ## Example
 

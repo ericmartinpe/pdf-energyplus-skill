@@ -2,7 +2,7 @@
 # requires-python = ">=3.11"
 # dependencies = [
 #   "numpy>=1.26",
-#   "shapely>=2.0",
+#   "shapely>=2.1",
 #   "pdfplumber>=0.11",
 #   "pypdfium2>=4.30",
 #   "pillow>=10",
@@ -98,7 +98,9 @@ def _cmd_overlay(a):
     from pdfgeom import pdfkit
 
     bpath = _building_path(a.project)
-    raw = json.loads(bpath.read_text(encoding="utf-8"))
+    from pdfgeom.model import resolve_frames
+
+    raw = resolve_frames(json.loads(bpath.read_text(encoding="utf-8")))
     cals = raw.get("source", {}).get("calibrations") or []
     if not cals:
         raise SystemExit("building.json source.calibrations is empty: add {page, origin_pt, units_per_pt, level}")
@@ -123,7 +125,7 @@ def _cmd_preview_png(a):
     if a.level:
         level_ids = [a.level]
     mode = f"&mode={a.mode}" if a.mode else ""
-    views = [("iso", "view=iso" + mode)] + [(f"top_{lid}", f"view=top&roof=0&level={lid}" + mode) for lid in level_ids]
+    views = [("iso_" + f, f"view=iso&labels=0&from={f}" + mode) for f in ("se", "sw", "nw", "ne")] + [(f"top_{lid}", f"view=top&roof=0&level={lid}" + mode) for lid in level_ids]
     pngs = []
     for name, q in views:
         pngs.append(shots.screenshot(html, html.parent / f"{html.stem}_{name}.png", q))
@@ -166,8 +168,8 @@ def _cmd_export(a):
 
     version = a.version or ("auto" if a.idf else project.DEFAULT_VERSION)
     if version == "auto":  # match the local EnergyPlus: it only converts files of its own version
-        exe = project.energyplus_exe()
-        version = (project.energyplus_version(exe) if exe else None) or project.DEFAULT_VERSION
+        cmd = project.energyplus_cmd()
+        version = (project.energyplus_version(cmd) if cmd else None) or project.DEFAULT_VERSION
     try:
         res = project.export(a.project, Path(a.out) if a.out else None, version=version, force=a.force)
     except ModelError as e:
