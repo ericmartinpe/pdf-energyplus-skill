@@ -27,8 +27,8 @@ from pathlib import Path
 
 from shapely.geometry import Polygon
 
-from .geometry import Surface
-from .model import Building
+from .geometry import Surface, newell_normal
+from .model import Building, ModelError
 
 SURFACE_TYPE = {"wall": "Wall", "floor": "Floor", "ceiling": "Ceiling", "roof": "Roof"}
 OPENINGS = ("window", "door", "skylight")
@@ -47,13 +47,17 @@ def _nomass(rsi: float) -> dict:
             "solar_absorptance": 0.7, "visible_absorptance": 0.7}
 
 
+DECIMALS = 6  # 1 micrometre. SketchUp-based editors treat points within 0.0254 mm (0.001 in) as coplanar: with
+#               4 decimals the openings of a skewed wall end up off its plane and are not cut into it
+
+
 def _name(s: str) -> str:
     return str(s).replace(",", "_").replace(";", "_").replace("!", "_")
 
 
 def _vertices(v) -> list[dict]:
-    return [{"vertex_x_coordinate": round(x, 4), "vertex_y_coordinate": round(y, 4),
-             "vertex_z_coordinate": round(z, 4)} for x, y, z in v]
+    return [{"vertex_x_coordinate": round(x, DECIMALS), "vertex_y_coordinate": round(y, DECIMALS),
+             "vertex_z_coordinate": round(z, DECIMALS)} for x, y, z in v]
 
 
 def _drop_collinear(v, tol=1e-4) -> list:
@@ -77,9 +81,79 @@ def _drop_collinear(v, tol=1e-4) -> list:
 def _flat_vertices(v) -> dict:
     out = {}
     for i, (x, y, z) in enumerate(v, 1):
-        out.update({f"vertex_{i}_x_coordinate": round(x, 4), f"vertex_{i}_y_coordinate": round(y, 4),
-                    f"vertex_{i}_z_coordinate": round(z, 4)})
+        out.update({f"vertex_{i}_x_coordinate": round(x, DECIMALS), f"vertex_{i}_y_coordinate": round(y, DECIMALS),
+                    f"vertex_{i}_z_coordinate": round(z, DECIMALS)})
     return out
+
+
+def _on_plane(ov, host) -> list:
+    """Project an opening onto the plane of its (written) host surface."""
+    nx, ny, nz = newell_normal(host)
+    n = math.sqrt(nx * nx + ny * ny + nz * nz)
+    nx, ny, nz = nx / n, ny / n, nz / n
+    hx, hy, hz = host[0]
+    out = []
+    for x, y, z in ov:
+        d = (x - hx) * nx + (y - hy) * ny + (z - hz) * nz
+        out.append((x - d * nx, y - d * ny, z - d * nz))
+    return out
+
+
+def audit(ep: dict) -> list[str]:
+    """Check the written coordinates: every opening lies in the plane and inside the outline of its base surface,
+    openings do not overlap, and no two surfaces overlap in one plane (interzone pairs excepted)."""
+    errs: list[str] = []
+    base = {}
+    for k, s in ep.get("BuildingSurface:Detailed", {}).items():
+        v = [(p["vertex_x_coordinate"], p["vertex_y_coordinate"], p["vertex_z_coordinate"]) for p in s["vertices"]]
+        n = newell_normal(v)
+        ln = math.sqrt(sum(c * c for c in n)) or 1.0
+        n = tuple(c / ln for c in n)
+        # in-plane axes
+        u = (1.0, 0.0, 0.0) if abs(n[2]) > 0.9 else (-n[1], n[0], 0.0)
+        d = sum(a * c for a, c in zip(u, n))
+        u = tuple(a - d * c for a, c in zip(u, n))
+        ln = math.sqrt(sum(c * c for c in u))
+        u = tuple(c / ln for c in u)
+        w = (n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0])
+        base[k] = (v, n, u, w, s.get("outside_boundary_condition_object"))
+
+    def off(p, f):
+        return abs(sum((p[i] - f[0][0][i]) * f[1][i] for i in range(3)))
+
+    def flat(v, f):
+        return Polygon([(sum((p[i] - f[0][0][i]) * f[2][i] for i in range(3)),
+                         sum((p[i] - f[0][0][i]) * f[3][i] for i in range(3))) for p in v])
+
+    placed: dict[str, list] = {}
+    for k, o in ep.get("FenestrationSurface:Detailed", {}).items():
+        f = base.get(o["building_surface_name"])
+        if f is None:
+            errs.append(f"opening {k}: base surface {o['building_surface_name']} does not exist")
+            continue
+        v = [tuple(o[f"vertex_{i}_{c}_coordinate"] for c in "xyz") for i in range(1, o["number_of_vertices"] + 1)]
+        gap = max(off(p, f) for p in v)
+        if gap > 1e-5:
+            errs.append(f"opening {k}: {1000 * gap:.3f} mm off the plane of {o['building_surface_name']}")
+        poly = flat(v, f)
+        if poly.difference(flat(f[0], f).buffer(1e-4)).area > 1e-5:
+            errs.append(f"opening {k}: extends outside {o['building_surface_name']}")
+        for k2, p2 in placed.setdefault(o["building_surface_name"], []):
+            if poly.intersection(p2).area > 1e-4:
+                errs.append(f"openings {k2} and {k} overlap on {o['building_surface_name']}")
+        placed[o["building_surface_name"]].append((k, poly))
+    names = list(base)
+    for i, a in enumerate(names):
+        fa = base[a]
+        for c in names[i + 1:]:
+            fc = base[c]
+            parallel = abs(sum(x * y for x, y in zip(fa[1], fc[1]))) >= 0.9999
+            if fa[4] == c or not parallel or max(off(p, fa) for p in fc[0]) > 0.005:
+                continue
+            ar = flat(fa[0], fa).intersection(flat(fc[0], fa)).area
+            if ar > 1e-3:
+                errs.append(f"surfaces {a} and {c} overlap by {ar:.3f} m2 in one plane")
+    return errs
 
 
 def _lift_ceilings(b: Building, surfaces: list[Surface], verts: dict[str, list]) -> int:
@@ -257,6 +331,8 @@ def build(b: Building, geo: dict, version: str = "25.2") -> tuple[dict, list[str
                 dz = 0.01 - z_bot
                 ov = [(x, y, z + dz) for x, y, z in ov]
                 notes.append(f"opening {s.id} extends below grade: raised {dz:.2f} m onto the above-grade wall")
+        hv = ep["BuildingSurface:Detailed"][host_names[host.id]]["vertices"]
+        ov = _on_plane(ov, [tuple(p.values()) for p in hv])
         if s.category == "glass_door":
             ftype = "GlassDoor"
         elif s.kind == "door":
@@ -296,6 +372,9 @@ def build(b: Building, geo: dict, version: str = "25.2") -> tuple[dict, list[str
 
 def write(b: Building, geo: dict, out_path: Path, version: str = "25.2") -> dict:
     ep, notes = build(b, geo, version)
+    bad = audit(ep)
+    if bad:
+        raise ModelError(bad)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(ep, indent=2), encoding="utf-8")
     counts = {k: len(v) for k, v in ep.items()}

@@ -676,7 +676,7 @@ def build(b: Building) -> dict:
             if oa.buffer(0.001).intersection(ob).length > 0.01:
                 zo = (other.vertices[1][2], other.vertices[0][2])
                 if not (top <= zo[0] + 1e-3 or bot >= zo[1] - 1e-3):
-                    warns.append(f"openings {other.id} and {o.id} overlap on wall {host.id}")
+                    errs.append(f"openings {other.id} and {o.id} overlap on wall {host.id}")
         host.children.append(op.id)
         host._child_areas.append(op.area)
 

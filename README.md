@@ -27,6 +27,9 @@ plans.pdf ──► takeoff (Claude reads the plans; tools calibrate, crop, meas
   - skewed wings, entered in their own grid coordinates;
   - a ground line along each wall, which splits it into outdoor and ground-contact parts;
   - roof overhangs, decks and canopies as `Shading:Building:Detailed`.
+- **Openings that stay attached.**
+  - every window and door lies exactly on its wall, including on skewed walls, so SketchUp-based editors can cut it in;
+  - the export stops if surfaces or openings overlap.
 - **The epJSON.**
   - one `Zone` per room, plus generated attic and crawlspace zones;
   - `BuildingSurface:Detailed` walls, floors, ceilings and roofs, set to outdoors, ground, or paired with the matching surface of the neighbouring zone; basement walls are split at grade;

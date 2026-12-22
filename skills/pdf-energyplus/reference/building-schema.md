@@ -130,6 +130,7 @@ Each room becomes one EnergyPlus `Zone`, named by its `id`.
 - US window tags such as `4030` mean **width first**: 4'-0" wide × 3'-0" high.
 - Skylights need a room with a `cathedral` or `flat_roof` ceiling.
 - `product` is not needed. Every opening gets the placeholder construction of its kind.
+- **Overlaps are errors.** Two openings that overlap on a wall stop the export.
 - `construction` (optional) keeps glazing types apart: `"construction": "GL2"` gives `PH window GL2`.
 
 ## foundation and attic
