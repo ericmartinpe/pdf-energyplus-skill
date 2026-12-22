@@ -87,3 +87,11 @@ def test_cuts_of_two_floors_line_up():
     upper["polygon"][0] = [0, 7.1]  # slightly different, so that its cuts are worked out separately
     raw["rooms"].append(upper)
     assert epjson.audit(run(raw)[1]) == []
+
+
+def test_rounded_storey_heights_still_meet():
+    raw = raw_with([])
+    raw["levels"][0]["ceiling_height"] = 3.1496
+    raw["levels"].append({**raw["levels"][0], "id": "up", "elevation": 3.1497})
+    raw["rooms"].append({**copy.deepcopy(raw["rooms"][0]), "id": "b", "level": "up"})
+    assert epjson.audit(run(raw)[1]) == []
