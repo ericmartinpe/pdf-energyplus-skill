@@ -89,6 +89,17 @@ def test_cuts_of_two_floors_line_up():
     assert epjson.audit(run(raw)[1]) == []
 
 
+def test_open_below_joins_a_double_height_space():
+    raw = raw_with([])
+    raw["levels"].append({**raw["levels"][0], "id": "up", "elevation": raw["levels"][0]["ceiling_height"]})
+    room = raw["rooms"][0]
+    raw["rooms"].append({**copy.deepcopy(room), "id": "void", "level": "up", "open_below": "a"})
+    _, ep = run(raw)
+    joint = [s for s in ep["BuildingSurface:Detailed"].values() if s["construction_name"] == "PH open_boundary"]
+    assert sorted(s["surface_type"] for s in joint) == ["Ceiling", "Floor"]
+    assert ep["Zone"]["void"]["part_of_total_floor_area"] == "No"
+
+
 def test_rounded_storey_heights_still_meet():
     raw = raw_with([])
     raw["levels"][0]["ceiling_height"] = 3.1496

@@ -233,7 +233,7 @@ def _lift_ceilings(b: Building, surfaces: list[Surface], verts: dict[str, list])
     """
     n = 0
     for s in surfaces:
-        if s.kind != "ceiling" or s.category not in ("ceiling_interior", "ceiling_to_garage"):
+        if s.kind != "ceiling" or s.category not in ("ceiling_interior", "ceiling_to_garage", "open_boundary"):
             continue
         above = b.room(s.adjacent_zone)
         z_top = above.floor_elevation if above.floor_elevation is not None else b.level(above.level).elevation
@@ -341,7 +341,7 @@ def build(b: Building, geo: dict, version: str = "25.2") -> tuple[dict, list[str
 
     for z, v in zones.items():
         # volume and floor area are left for EnergyPlus to calculate from the surfaces
-        ep["Zone"][_name(z)] = {"part_of_total_floor_area": "Yes" if v.get("conditioned") else "No"}
+        ep["Zone"][_name(z)] = {"part_of_total_floor_area": "Yes" if v.get("conditioned") and not v.get("open_below") else "No"}
 
     verts = {s.id: s.vertices if s.kind in NOT_HEAT_TRANSFER else _drop_collinear(s.vertices) for s in surfaces}
     lifted = _lift_ceilings(b, surfaces, verts)

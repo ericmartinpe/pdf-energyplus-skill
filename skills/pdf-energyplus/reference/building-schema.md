@@ -101,6 +101,7 @@ Each room becomes one EnergyPlus `Zone`, named by its `id`.
  "ceiling": "attic",          // attic | cathedral | flat_roof  (only where no room is above)
  "floor": "auto",             // auto | slab | crawlspace | exposed (override for this room)
  "ceiling_height": 8.0,       // optional override of the level value
+ "open_below": "L1_Lobby",    // optional: this room is the upper part of that double-height room
  "floor_elevation": 0.0,      // optional: this room's floor height ABOVE GRADE (plan units), e.g. a garage slab
  "src": "p1 plan"}
 ```
@@ -115,6 +116,7 @@ Each room becomes one EnergyPlus `Zone`, named by its `id`.
   - The cuts get the construction `PH open_boundary` (little resistance, no mass, opaque). For an open space, replace it with `Construction:AirBoundary` to add mixing, light and radiation between the parts; that groups the parts into one solar enclosure again.
   - `"split": false` on a room keeps it whole, `"split": true` ignores the size limit, and `"split": [[[x, y], [x, y]], ...]` gives your own cut lines from wall to wall.
   - Top level: `"split_zones": false` turns it off; `"split_zones": {"convexity": 0.85, "min_area": 540}` changes the limits (`min_area` in plan units squared).
+- **Double-height spaces** (atrium, lobby, tall retail): draw the upper part as a room on the upper level with `open_below` set to the id of the room underneath. The surface between them becomes `PH open_boundary`, and the upper part is left out of the floor area.
 - `type` values:
   - conditioned: `bedroom`, `bath`, `kitchen`, `living`, `family`, `dining`, `hall`, `entry`, `closet`, `laundry`, `utility`, `office`, `stair`, `room`;
   - unconditioned: `garage`, `basement_unconditioned` (these default to `conditioned: false`, which sets the zone's `part_of_total_floor_area` to No).
