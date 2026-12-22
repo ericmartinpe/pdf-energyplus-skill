@@ -52,7 +52,7 @@ Each step has a gate. Don't pass a gate without meeting it.
    - the `.epJSON` path, the `.idf` path if one was saved, and `model3d.html`;
    - the zone list with floor areas;
    - the placeholder constructions to replace (`constructions` in the export output);
-   - what the file deliberately leaves out (SimulationControl, run periods, weather, ground temperatures, schedules, loads, HVAC);
+   - what the file deliberately leaves out (SimulationControl, weather, ground temperatures, schedules, loads, HVAC), and that its run period is only January 1 until they extend it;
    - the raster warning, if it applies.
 
 ## Non-negotiables

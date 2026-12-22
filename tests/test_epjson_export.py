@@ -161,3 +161,14 @@ def test_site_location_is_always_written():
     raw["project"]["site"]["longitude"] = 122.7  # sign error
     with pytest.raises(model.ModelError, match="longitude"):
         model.load(raw)
+
+
+def test_run_period_and_timestep_are_written():
+    b = model.load(box_building())
+    geo = geometry.build(b)
+    ep, _ = epjson.build(b, geo)
+    rp = ep["RunPeriod"]["Run Period 1"]
+    assert (rp["begin_month"], rp["begin_day_of_month"], rp["end_month"], rp["end_day_of_month"]) == (1, 1, 1, 1)
+    assert ep["Timestep"]["Timestep 1"]["number_of_timesteps_per_hour"] == 4
+    ep["RunPeriod"]["Run Period 1"]["end_month"] = 12  # each export gets its own copy
+    assert epjson.build(b, geo)[0]["RunPeriod"]["Run Period 1"]["end_month"] == 1

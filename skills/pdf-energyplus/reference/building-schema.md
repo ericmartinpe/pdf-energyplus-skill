@@ -180,4 +180,4 @@ Surface names are the generated ids (`living_wall1`, `bed_slab1`, `attic_roof2`,
 
 Placeholder constructions are symmetric (gypsum, a no-mass core, gypsum; doors and glazing a single layer), so both sides of an interzone pair can use the same one. Their values only let the file simulate. Replace each `PH <category>` with a real construction, for example `PH wall_exterior`, `PH slab`, `PH ceiling_attic` or `PH window`.
 
-The epJSON has no `SimulationControl`, run periods, weather, ground temperatures, schedules, loads or HVAC. Add the ones your simulation needs.
+The epJSON has a one-day `RunPeriod` (January 1) and a `Timestep` of 4 per hour, so it runs with any weather file. Extend the run period for annual results. It has no `SimulationControl`, weather, ground temperatures, schedules, loads or HVAC. Add the ones your simulation needs.

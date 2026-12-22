@@ -38,7 +38,7 @@ plans.pdf ──► takeoff (Claude reads the plans; tools calibrate, crop, meas
   - the building's north axis from the plan's north arrow;
   - placeholder constructions named `PH <category>` (e.g. `PH wall_exterior`, `PH slab`, `PH window`), for you to replace.
 
-  It has no simulation settings, run periods, weather, ground temperatures, schedules, loads or HVAC. Add the ones your simulation needs.
+  It runs as it is with any weather file, for January 1 only: extend the run period for annual results. It has no weather, ground temperatures, schedules, loads or HVAC. Add the ones your simulation needs.
 - **Validation.** `export --validate` runs EnergyPlus on a temporary copy with a placeholder design day, so EnergyPlus checks enclosure, convexity, interzone pairs and window placement. The exported file is unchanged.
 - **IDF on request.** The model is always written as epJSON. When you save it, Claude asks whether you also want an IDF; `export --idf` (or `to-idf` later) converts the epJSON with your local EnergyPlus (`energyplus --convert-only`). EnergyPlus only converts files of its own version, so with `--idf` the file declares your installed version.
 

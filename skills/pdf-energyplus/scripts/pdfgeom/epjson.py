@@ -2,8 +2,9 @@
 
 Contents: Version, Site:Location, Building (north axis), GlobalGeometryRules, one Zone per room (plus generated
 attic / crawlspace zones), BuildingSurface:Detailed, FenestrationSurface:Detailed and one placeholder
-construction per surface category. No SimulationControl, weather, schedules, loads or HVAC: add the
-run periods you need (`validate` checks the geometry with a temporary design day).
+construction per surface category. A one-day RunPeriod (January 1) and a Timestep let it run with
+any weather file. No SimulationControl, schedules, loads or HVAC (`validate` checks the
+geometry with a temporary design day).
 
 Boundary conditions
 - outside -> Outdoors; ground -> Ground.
@@ -40,6 +41,17 @@ PLACEHOLDER_DOOR_RSI = 0.5
 PLACEHOLDER_GYPSUM = ("PH gypsum 13mm", {"roughness": "Smooth", "thickness": 0.0127, "conductivity": 0.16,
                                          "density": 800.0, "specific_heat": 1090.0, "thermal_absorptance": 0.9,
                                          "solar_absorptance": 0.5, "visible_absorptance": 0.5})
+
+
+# one winter day, so the exported file runs as it is with any weather file; extend it for real simulations
+RUN_OBJECTS = {
+    "RunPeriod": {"Run Period 1": {
+        "apply_weekend_holiday_rule": "No", "begin_day_of_month": 1, "begin_month": 1,
+        "day_of_week_for_start_day": "Tuesday", "end_day_of_month": 1, "end_month": 1,
+        "use_weather_file_daylight_saving_period": "Yes", "use_weather_file_holidays_and_special_days": "Yes",
+        "use_weather_file_rain_indicators": "Yes", "use_weather_file_snow_indicators": "Yes"}},
+    "Timestep": {"Timestep 1": {"number_of_timesteps_per_hour": 4}},
+}
 
 
 def _nomass(rsi: float) -> dict:
@@ -220,6 +232,7 @@ def build(b: Building, geo: dict, version: str = "25.2") -> tuple[dict, list[str
         "Version": {"Version 1": {"version_identifier": version}},
         "Building": {_name(b.name): {"north_axis": round(float(b.plan_north_deg), 3), "terrain": "Suburbs",
                                      "solar_distribution": "FullExterior"}},
+        **json.loads(json.dumps(RUN_OBJECTS)),
         # always written: SketchUp-based editors report a missing Site:Location when they open the file
         "Site:Location": {_name(b.site["name"]): {k: round(v, 4) for k, v in b.site.items() if k != "name"}}
         if b.site else {"Site not set": {"latitude": 0.0, "longitude": 0.0, "time_zone": 0.0, "elevation": 0.0}},
