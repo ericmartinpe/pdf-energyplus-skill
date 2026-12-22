@@ -54,7 +54,8 @@ def check(b: Building, geo: dict) -> dict:
         if holes:
             warnings.append(f"level {lv.id}: unassigned area inside the footprint (missing room, stair or chase?): "
                             + "; ".join(holes))
-        n_parts = len(getattr(u, "geoms", [u]))
+        grown = unary_union([p.buffer(0.005 * k, join_style="mitre") for p in polys])  # rounding gaps are not real gaps
+        n_parts = len(getattr(grown, "geoms", [grown]))
         if n_parts > 1:
             warnings.append(f"level {lv.id}: rooms form {n_parts} disconnected groups; check for gaps between rooms")
 
