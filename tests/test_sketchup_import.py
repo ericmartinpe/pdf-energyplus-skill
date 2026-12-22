@@ -4,7 +4,7 @@ import copy
 import math
 
 import pytest
-from test_opening_merge import raw_with, run
+from test_opening_merge import op, raw_with, run
 
 from pdfgeom import epjson, model
 
@@ -54,6 +54,32 @@ def test_weld_moves_points_onto_the_wall_and_leaves_real_offsets():
     x, y = out[1][0]
     assert abs(y - 0.7 * x) < 1e-8
     assert out[2][0] == (3.0, 2.11)  # 8 mm off is a real step
+
+
+FRAME = [op("L", 2, 1, 2, 0), op("D", 3.6, 2, 1.98, 0, "door"), op("R", 5.2, 1, 2, 0), op("T", 3.6, 4.2, 0.3, 2)]
+
+
+def test_transom_over_door_and_sidelights_is_split_at_the_jambs():
+    geo, ep = run(raw_with(FRAME))
+    f = ep["FenestrationSurface:Detailed"]
+    assert set(f) == {"L", "D", "R", "T"}
+    size = {k: (round(o["vertex_3_x_coordinate"] - o["vertex_2_x_coordinate"], 3),
+                round(o["vertex_1_z_coordinate"] - o["vertex_2_z_coordinate"], 3)) for k, o in f.items()}
+    assert size == {"L": (1, 2.3), "D": (2, 1.98), "R": (1, 2.3), "T": (2, 0.3)}
+    assert epjson.cut_by_openings(ep) == [] and epjson.audit(ep) == []
+    assert any("split at the door jambs" in w for w in geo["warnings"])
+
+
+def test_transom_over_the_door_only_is_left_alone():
+    ops = FRAME[:3] + [op("T", 3.6, 2, 0.3, 2)]
+    geo, ep = run(raw_with(ops))
+    assert not any("split at" in w for w in geo["warnings"])
+    assert ep["FenestrationSurface:Detailed"]["L"]["vertex_1_z_coordinate"] == 2
+
+
+def test_remaining_cuts_are_reported():
+    _, ep = run(raw_with(FRAME, merge_openings_within=0))
+    assert "pieces" in epjson.cut_by_openings(ep)[0]
 
 
 @pytest.mark.parametrize("decimals", [3, 4, 6])

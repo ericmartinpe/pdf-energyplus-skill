@@ -139,6 +139,7 @@ Each room becomes one EnergyPlus `Zone`, named by its `id`.
   - If the glazing types differ, the merged opening gets the type with the larger area.
   - `merged_openings` in the `check` and `export` output lists the members, the area before and after, and the area of each glazing type.
 - **Overlaps are errors.** Two openings that still overlap after merging stop the export.
+- **Transoms over a door and its sidelights are split.** Draw them as they are. A long transom, the sidelights and an opaque door frame a piece of wall, which SketchUp would turn into a new surface. The export splits the transom at the door jambs, merges the side parts with the sidelights and keeps the middle part over the door. Walls that openings still cut into pieces are listed under `sketchup_warnings`.
 - `angle_deg` (optional, skylights) turns a skylight counter-clockwise from the plan x axis, for wings that are not square to the sheet.
 - `construction` (optional) keeps glazing types apart: `"construction": "GL2"` gives `PH window GL2`.
 

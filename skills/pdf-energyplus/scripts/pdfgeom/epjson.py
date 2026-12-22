@@ -198,6 +198,30 @@ def _near_misses(ep: dict) -> list[str]:
     return errs
 
 
+def cut_by_openings(ep: dict) -> list[str]:
+    """Base surfaces whose openings leave the rest of the wall in separate pieces (SketchUp makes each piece a new
+    surface). Typical cause: sidelights, a door and a transom drawn as a frame around a piece of wall."""
+    out = []
+    subs: dict[str, list] = {}
+    for o in ep.get("FenestrationSurface:Detailed", {}).values():
+        subs.setdefault(o["building_surface_name"], []).append(
+            [tuple(o[f"vertex_{i}_{c}_coordinate"] for c in "xyz") for i in range(1, o["number_of_vertices"] + 1)])
+    for k, openings in subs.items():
+        v = [tuple(p[f"vertex_{c}_coordinate"] for c in "xyz") for p in ep["BuildingSurface:Detailed"][k]["vertices"]]
+        n = newell_normal(v)
+        drop = max(range(3), key=lambda i: abs(n[i]))  # project along the largest component of the normal
+        keep = [i for i in range(3) if i != drop]
+        flat = lambda pts: Polygon([[p[i] for i in keep] for p in pts])  # noqa: E731
+        rest = flat(v)
+        for o in openings:
+            rest = rest.difference(flat(o).buffer(1e-6, join_style="mitre"))
+        parts = [g for g in getattr(rest, "geoms", [rest]) if g.area > 1e-6]
+        if len(parts) > 1:
+            out.append(f"the openings of {k} cut the rest of the surface into {len(parts)} pieces; SketchUp will add "
+                       "surfaces. Rearrange them (e.g. sidelights to full height, transom only over the door)")
+    return out
+
+
 def _lift_ceilings(b: Building, surfaces: list[Surface], verts: dict[str, list]) -> int:
     """Raise ceilings under another room to that room's floor.
 
@@ -428,7 +452,7 @@ def write(b: Building, geo: dict, out_path: Path, version: str = "25.2") -> dict
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(ep, indent=2), encoding="utf-8")
     counts = {k: len(v) for k, v in ep.items()}
-    return {"epjson": str(out_path), "objects": counts, "notes": notes,
+    return {"epjson": str(out_path), "objects": counts, "notes": notes, "sketchup_warnings": cut_by_openings(ep),
             "merged_openings": geo.get("merged_openings", []),
             "constructions": sorted(ep.get("Construction", {})),
             "next": "replace the 'PH <category>' constructions with real ones; add weather, schedules, loads and HVAC "

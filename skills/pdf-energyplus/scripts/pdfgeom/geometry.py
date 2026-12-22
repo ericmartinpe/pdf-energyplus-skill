@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import math
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from shapely import constrained_delaunay_triangles
 from shapely.geometry import LineString, MultiPolygon, Point, Polygon, box
@@ -53,6 +53,7 @@ class Surface:
     children: list[str] = field(default_factory=list)
     tag: str = ""  # openings: suffix of the placeholder construction (e.g. a glazing type)
     transmittance: float = 0.0  # shading surfaces
+    piece: bool = False  # side part of a transom split at a door jamb
     profile: list = field(default_factory=list)  # walls: [(t0, t1, z_top)] along the base from vertices[1]
 
     @property
@@ -376,7 +377,7 @@ def convex_parts(geom, min_area=0.2) -> list[Polygon]:
 def _merged_name(members: list[Surface], taken: set[str]) -> str:
     """Shared stem of the ids ("SF2_1", "SF2_transom" -> "SF2"); without one, the id of the largest member."""
     largest = max(members, key=lambda s: s.area).id
-    names = [s.id for s in members if s.category == "window"]
+    names = [s.id for s in members if s.category == "window" and not s.piece]
     if len(names) < 2:
         return names[0] if names else largest
     stem = os.path.commonprefix(names)
@@ -384,6 +385,66 @@ def _merged_name(members: list[Surface], taken: set[str]) -> str:
         stem = stem.rstrip("0123456789")  # "W10", "W11" share no stem: do not cut inside a number
     stem = stem.rstrip("_-. ")
     return stem if len(stem) >= 2 and any(ch.isdigit() for ch in stem) and stem not in taken else largest
+
+
+MULLION = 0.02  # m, wall kept between a door and glazing that was split at its jamb
+
+
+def _split_transoms(surfaces: list[Surface], gap: float) -> list[str]:
+    """Split a transom that runs over an opaque door and the sidelights beside it at the door jambs.
+
+    Sidelights, door and one long transom frame a piece of wall, and SketchUp turns that piece into a new surface.
+    After the split each side part merges with the sidelight below it and the middle part stays over the door.
+    """
+    done = []
+    by_id = {s.id: s for s in surfaces}
+    for host in [s for s in surfaces if s.kind == "wall" and len(s.children) > 2]:
+        (x1, y1, _), (x2, y2, _) = host.vertices[1], host.vertices[2]
+        L = math.hypot(x2 - x1, y2 - y1)
+        ux, uy = (x2 - x1) / L, (y2 - y1) / L
+
+        def bounds(s):
+            t = [(x - x1) * ux + (y - y1) * uy for x, y, _ in s.vertices]  # noqa: B023
+            z = [v[2] for v in s.vertices]
+            return min(t), min(z), max(t), max(z)
+
+        def rect(t0, z0, t1, z1):
+            p, q = (x1 + ux * t0, y1 + uy * t0), (x1 + ux * t1, y1 + uy * t1)  # noqa: B023
+            return [(*p, z1), (*p, z0), (*q, z0), (*q, z1)]
+
+        for door in [by_id[c] for c in host.children if by_id[c].category == "door"]:
+            d0, dz0, d1, dz1 = bounds(door)
+            for tr in [by_id[c] for c in host.children if by_id[c].category == "window"]:
+                t0, z0, t1, z1 = bounds(tr)
+                if not (dz1 - 1e-4 <= z0 < dz1 + gap and t0 < d1 and t1 > d0):
+                    continue
+                left = right = None  # inner edges of the sidelights under the transom
+                for s in [by_id[c] for c in host.children if by_id[c].category in ("window", "glass_door")]:
+                    a0, _, a1, az1 = bounds(s)
+                    if s is tr or not -1e-4 <= z0 - az1 < gap:
+                        continue
+                    if a1 <= d0 + 1e-4 and d0 - a1 < gap and a1 > t0:
+                        left = max(left or t0, a1)
+                    if a0 >= d1 - 1e-4 and a0 - d1 < gap and a0 < t1:
+                        right = min(right or t1, a0)
+                if left is None and right is None:
+                    continue
+                parts = []
+                if left is not None:
+                    parts.append(("_left", t0, min(left, d0 - MULLION)))
+                if right is not None:
+                    parts.append(("_right", max(right, d1 + MULLION), t1))
+                for tag, a, c in parts:
+                    if c - a < 0.05:
+                        continue
+                    new = replace(tr, id=tr.id + tag, vertices=rect(a, z0, c, z1), children=[], piece=True)
+                    surfaces.append(new)
+                    by_id[new.id] = new
+                    host.children.append(new.id)
+                tr.vertices = rect(d0 if left is not None else t0, z0, d1 if right is not None else t1, z1)
+                host._child_areas = [by_id[c].area for c in host.children]
+                done.append(tr.id)
+    return done
 
 
 def _merge_glazing(surfaces: list[Surface], gap: float, warns: list[str]) -> list[dict]:
@@ -397,6 +458,10 @@ def _merge_glazing(surfaces: list[Surface], gap: float, warns: list[str]) -> lis
     by_id = {s.id: s for s in surfaces}
     if gap <= 0:
         return out
+    for tid in _split_transoms(surfaces, gap):
+        warns.append(f"transom {tid} runs over a door and its sidelights: split at the door jambs, so that the "
+                     "openings do not cut a piece out of the wall")
+    by_id = {s.id: s for s in surfaces}
     for host in [s for s in surfaces if s.kind == "wall" and len(s.children) > 1]:
         (x1, y1, _), (x2, y2, _) = host.vertices[1], host.vertices[2]
         L = math.hypot(x2 - x1, y2 - y1)
