@@ -61,7 +61,7 @@ def check(b: Building, geo: dict) -> dict:
 
     # stated vs modelled areas
     zones = geo["zones"]
-    cond_area = sum(z["floor_area"] for z in zones.values() if z.get("conditioned")) / a2
+    cond_area = sum(z["floor_area"] for z in zones.values() if z.get("conditioned") and not z.get("open_below")) / a2
     garage_area = sum(z["floor_area"] for zid, z in zones.items() if z.get("type") == "garage") / a2
     glazing = sum(s.area for s in geo["surfaces"] if s.category in ("window", "glass_door", "skylight")
                   and zones.get(s.zone, {}).get("conditioned")) / a2
@@ -135,7 +135,8 @@ def check(b: Building, geo: dict) -> dict:
                      for r in b.rooms]
     for key, getter in (("stated_rooms", lambda i: sum(zones[r.id]["floor_area"] for r in b.rooms if i in (r.id, r.split_of)) or None),
                         ("stated_levels", lambda i: sum(z["floor_area"] for rid, z in zones.items()
-                                                        if z.get("level") == i and z.get("conditioned")))):
+                                                        if z.get("level") == i and z.get("conditioned")
+                                                        and not z.get("open_below")))):
         for ident, s_val in (src.get(key) or {}).items():
             got = getter(ident)
             if got is None:

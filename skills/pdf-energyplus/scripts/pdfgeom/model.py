@@ -257,6 +257,11 @@ def load(path_or_dict) -> Building:
                 lv.floor_to_floor = levels[i + 1].elevation - lv.elevation
             else:
                 lv.floor_to_floor = lv.ceiling_height
+        # heights typed with a few decimals (10'-4" = 10.3333) must still meet the next floor exactly
+        if i + 1 < len(levels) and abs(levels[i + 1].elevation - lv.elevation - lv.floor_to_floor) < WELD:
+            lv.floor_to_floor = levels[i + 1].elevation - lv.elevation
+        if abs(lv.ceiling_height - lv.floor_to_floor) < WELD:
+            lv.ceiling_height = lv.floor_to_floor
         if lv.floor_to_floor + 1e-6 < lv.ceiling_height:
             errs.append(f"level {lv.id}: floor_to_floor ({lv.floor_to_floor:.2f} m) < ceiling_height ({lv.ceiling_height:.2f} m)")
     level_ids = {lv.id for lv in levels}

@@ -189,6 +189,12 @@ def _wall_verts(p1, p2, z0, z1):
     return [(x1, y1, z1), (x1, y1, z0), (x2, y2, z0), (x2, y2, z1)]
 
 
+def _open_between(upper: Room, lower: Room) -> bool:
+    """True when `upper` is the void over `lower` (no floor between them)."""
+    below = upper.raw.get("open_below")
+    return bool(below) and below in (lower.id, lower.split_of)
+
+
 def _marks(seg: LineString, area) -> list[float]:
     """Distances along seg where the outline of `area` crosses it or has a corner on it."""
     line = area.boundary
@@ -692,7 +698,8 @@ def build(b: Building) -> dict:
                 rest = rest.difference(part)
                 if r.conditioned == o.conditioned:
                     add(id=ids(f"{r.id}_floor"), zone=r.id, room=r.id, level=r.level, kind="floor",
-                        category="floor_interior", boundary="adiabatic", adjacent_zone=o.id,
+                        category="open_boundary" if _open_between(r, o) else "floor_interior",
+                        boundary="adiabatic", adjacent_zone=o.id,
                         vertices=_ring(part, z_floor, up=False), azimuth=None, tilt=180.0)
                 elif r.conditioned:
                     cat = "floor_over_garage" if o.type == "garage" else "floor_over_basement_unconditioned"
@@ -737,7 +744,8 @@ def build(b: Building) -> dict:
                 rest = rest.difference(part)
                 if r.conditioned == o.conditioned:
                     add(id=ids(f"{r.id}_ceiling"), zone=r.id, room=r.id, level=r.level, kind="ceiling",
-                        category="ceiling_interior", boundary="adiabatic", adjacent_zone=o.id,
+                        category="open_boundary" if _open_between(o, r) else "ceiling_interior",
+                        boundary="adiabatic", adjacent_zone=o.id,
                         vertices=_ring(part, z_ceil, up=True), azimuth=None, tilt=0.0)
                 elif r.conditioned and o.type == "garage":
                     add(id=ids(f"{r.id}_ceiling"), zone=r.id, room=r.id, level=r.level, kind="ceiling",
@@ -892,7 +900,8 @@ def build(b: Building) -> dict:
 
     # ---------------- attic ----------------
     zones = {r.id: {"kind": "room", "conditioned": r.conditioned, "type": r.type, "level": r.level,
-                    "floor_area": polys[r.id].area, "volume": polys[r.id].area * r.ceiling_height}
+                    "floor_area": polys[r.id].area, "volume": polys[r.id].area * r.ceiling_height,
+                    "open_below": bool(r.raw.get("open_below"))}
              for r in b.rooms}
     if attic_parts:
         # one attic zone per ceiling height (e.g. a one-storey wing next to a two-storey block);

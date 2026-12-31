@@ -94,6 +94,69 @@ def _cmd_pdf_measure(a):
     sys.exit(0 if ok else 1)
 
 
+def _page_list(text: str) -> list[int]:
+    """"14,16,22-24" -> [14, 16, 22, 23, 24]"""
+    out = []
+    for part in text.split(","):
+        lo, _, hi = part.strip().partition("-")
+        out += range(int(lo), int(hi or lo) + 1)
+    return out
+
+
+def _cmd_pdf_align(a):
+    from pdfgeom import sheets
+
+    origin = tuple(v.strip() for v in a.origin.split(",")) if a.origin else None
+    if origin and len(origin) != 2:
+        raise SystemExit('--origin takes two crossing grid lines, e.g. "A,1"')
+    known = {}
+    for part in (a.known or "").split(","):
+        if part.strip():
+            label, _, value = part.partition("=")
+            known[label.strip()] = float(value)
+    rep = sheets.align(a.pdf, _page_list(a.pages), origin, a.units, a.units_per_pt, known)
+    print(json.dumps(rep, indent=2))
+    sys.exit(0 if rep["ok"] else 1)
+
+
+def _cmd_pdf_windows(a):
+    from pdfgeom import sheets
+    from pdfgeom.model import ModelError, load, resolve_frames
+
+    bpath = _building_path(a.project)
+    raw = resolve_frames(json.loads(bpath.read_text(encoding="utf-8")))
+    cals = raw.get("source", {}).get("calibrations") or []
+    if not cals:
+        raise SystemExit("building.json source.calibrations is empty: run pdf-align (or pdf-measure) first")
+    samples = []
+    for text in a.sample or []:
+        page, _, box = text.partition(":")
+        samples.append((int(page), tuple(float(v) for v in box.split(","))))
+        if len(samples[-1][1]) != 4:
+            raise SystemExit("--sample is PAGE:x0,y0,x1,y1 in page points")
+    signs = [{"gap_pt": a.gap, "stroke_pt": a.stroke, "frame_pt": 0.0}] if a.gap is not None and a.stroke is not None else []
+    note = None
+    try:
+        b = load(bpath)
+    except ModelError as e:
+        b, note = None, f"building.json does not load yet, so nothing was compared with it: {e.errors[:2]}"
+    pdf = a.pdf or raw.get("source", {}).get("pdf")
+    pdf = str((bpath.parent / pdf).resolve()) if pdf and not Path(pdf).is_absolute() else pdf
+    try:
+        rep = sheets.windows(pdf, cals, samples, signs, raw.get("units", "ft"), b)
+    except ValueError as e:
+        raise SystemExit(str(e))
+    out = Path(a.out) if a.out else bpath.parent / "work" / "windows.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(rep, indent=1), encoding="utf-8")
+    for rec in rep["pages"]:  # the full list is in the file
+        rec["glazing"] = f"{len(rec['glazing'])} runs"
+    rep["all_glazing"] = str(out)
+    if note:
+        rep["note"] = note
+    print(json.dumps(rep, indent=2))
+
+
 def _cmd_overlay(a):
     from pdfgeom import pdfkit
 
@@ -252,6 +315,25 @@ def main(argv=None):
     s.add_argument("--verify-points", help='"x1,y1;x2,y2" ends of a dimension in the OTHER axis')
     s.add_argument("--verify-length", help="its printed length; exit 1 if the two scales differ by more than 1 %%")
     s.set_defaults(fn=_cmd_pdf_measure)
+
+    s = sub.add_parser("pdf-align", help="calibrate several plan sheets at once on their column grid (vector PDFs)")
+    s.add_argument("pdf")
+    s.add_argument("--pages", required=True, help="plan sheets, e.g. 14,16,22-31")
+    s.add_argument("--origin", help='two crossing grid lines that become plan (0,0), e.g. "A,1"')
+    s.add_argument("--units", default="ft", choices=["ft", "m"])
+    s.add_argument("--units-per-pt", type=float, help="scale from pdf-measure, if no dimension strings match the grid")
+    s.add_argument("--known", help='plan coordinates of grid lines, for sheets with a grid of their own: "B=0,C=24,5=116.46"')
+    s.set_defaults(fn=_cmd_pdf_align)
+
+    s = sub.add_parser("pdf-windows", help="find the glazing drawn on the calibrated plans and compare it with the openings entered")
+    s.add_argument("project", help="project folder or building.json (needs source.calibrations)")
+    s.add_argument("--sample", action="append", metavar="PAGE:x0,y0,x1,y1",
+                   help="crop in page points around one window; repeat for each way the set draws glass")
+    s.add_argument("--gap", type=float, help="instead of --sample: distance between the two glass lines, points")
+    s.add_argument("--stroke", type=float, help="with --gap: their line width, points")
+    s.add_argument("--pdf", help="override source.pdf")
+    s.add_argument("--out", help="default: work/windows.json in the project")
+    s.set_defaults(fn=_cmd_pdf_windows)
 
     s = sub.add_parser("overlay", help="draw the model's rooms/openings over the plan page(s) for visual QA")
     s.add_argument("project", help="project folder or building.json")
