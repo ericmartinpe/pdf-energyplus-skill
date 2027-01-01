@@ -726,7 +726,7 @@ def build(b: Building) -> dict:
                     ftype = "exposed"
                     warns.append(f"room {r.id}: {part.area:.1f} m2 of floor has nothing below and is treated as "
                                  "exposed to outdoor air (cantilever / over a porch); set room.floor if not")
-            if r.type == "garage":
+            if r.type == "garage" and z_floor <= NEAR_GRADE:  # an elevated parking deck can hang over open air
                 ftype = "slab"
             if ftype == "slab":
                 cat = "slab_garage" if r.type == "garage" else "slab"

@@ -262,3 +262,15 @@ def test_overhang_above_open_air_does_not_pair_with_a_basement():
     assert math.isclose(sum(s.area for s in g["surfaces"] if s.zone == "up" and s.kind == "floor"
                             and s.boundary == "outside"), 4 * 8, rel_tol=1e-6)
     assert all(v[2] < 0.01 for s in g["surfaces"] if s.zone == "park" for v in s.vertices)
+
+
+def test_elevated_parking_deck_over_open_air_is_exposed():
+    raw = box_building(levels=[{"id": "L1", "elevation": 0, "ceiling_height": 5, "floor_to_floor": 5},
+                               {"id": "P2", "elevation": 5, "ceiling_height": 3}],
+                       rooms=[
+        {"id": "lobby", "level": "L1", "type": "room", "ceiling": "flat_roof", "polygon": _rect(0, 0, 10, 8)},
+        {"id": "deck", "level": "P2", "type": "garage", "ceiling": "flat_roof", "polygon": _rect(0, 0, 14, 8)}])
+    raw.pop("attic")
+    _, g = build(raw)
+    assert area(g, "deck", "slab_garage") == 0
+    assert math.isclose(area(g, "deck", "floor_exposed"), 4 * 8, rel_tol=1e-6)
