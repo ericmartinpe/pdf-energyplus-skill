@@ -27,6 +27,7 @@ from .model import Building, ModelError, Room
 TOL = 0.02  # m, adjacency tolerance
 MIN_AREA = 0.05  # m2, surfaces smaller than this are dropped
 BELOW_GRADE_LEVEL = -0.3  # m, levels whose floor is lower than this are basements
+MAX_LEVEL_GAP = 1.0  # m, floor-to-floor gap still treated as contact (split levels)
 NEAR_GRADE = 1.5  # m, uncovered floors up to this height sit on the foundation, higher ones are exposed
 
 
@@ -686,8 +687,14 @@ def build(b: Building) -> dict:
     for r in b.rooms:
         lv = b.level(r.level)
         rp = polys[r.id]
-        below_rooms = [o for j in range(lv.index - 1, -1, -1) for o in by_level.get(levels[j].id, [])]
-        above_rooms = [o for j in range(lv.index + 1, len(levels)) for o in by_level.get(levels[j].id, [])]
+        # only levels that touch vertically: an overhang above open air must not pair with a basement further down
+        def touches(lo, hi):
+            return hi.elevation - (lo.elevation + lo.floor_to_floor) < MAX_LEVEL_GAP
+
+        below_rooms = [o for j in range(lv.index - 1, -1, -1) if touches(levels[j], lv)
+                       for o in by_level.get(levels[j].id, [])]
+        above_rooms = [o for j in range(lv.index + 1, len(levels)) if touches(lv, levels[j])
+                       for o in by_level.get(levels[j].id, [])]
         z_floor, z_ceil = room_z0(r), room_top(r)
 
         # floors (nearest level first, then further down: split levels, partial basements)

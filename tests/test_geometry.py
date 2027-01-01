@@ -243,3 +243,22 @@ def test_per_room_stated_areas_and_below_grade_window():
     assert any("stated_rooms bs" in w for w in rep["warnings"])
     assert not any("stated_rooms liv" in w for w in rep["warnings"])
     assert any("well" in w and "below grade" in w for w in rep["warnings"])
+
+
+def _rect(x0, y0, x1, y1):
+    return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
+
+
+def test_overhang_above_open_air_does_not_pair_with_a_basement():
+    raw = box_building(levels=[{"id": "B1", "elevation": -3, "ceiling_height": 3, "floor_to_floor": 3},
+                               {"id": "L1", "elevation": 0, "ceiling_height": 5, "floor_to_floor": 5},
+                               {"id": "L2", "elevation": 5, "ceiling_height": 3}],
+                       rooms=[
+        {"id": "park", "level": "B1", "type": "garage", "ceiling": "flat_roof", "polygon": _rect(0, 0, 14, 8)},
+        {"id": "lobby", "level": "L1", "type": "room", "ceiling": "flat_roof", "polygon": _rect(0, 0, 10, 8)},
+        {"id": "up", "level": "L2", "type": "room", "ceiling": "flat_roof", "polygon": _rect(0, 0, 14, 8)}])
+    raw.pop("attic")
+    _, g = build(raw)
+    assert math.isclose(sum(s.area for s in g["surfaces"] if s.zone == "up" and s.kind == "floor"
+                            and s.boundary == "outside"), 4 * 8, rel_tol=1e-6)
+    assert all(v[2] < 0.01 for s in g["surfaces"] if s.zone == "park" for v in s.vertices)
