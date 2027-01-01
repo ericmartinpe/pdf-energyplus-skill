@@ -589,7 +589,17 @@ def build(b: Building) -> dict:
     def room_top(r: Room) -> float:
         return room_z0(r) + r.ceiling_height
 
+    def _own_top(r: Room, q1, q2, above, z_next: float) -> float:
+        """Top of room r just inside the wall q1-q2: the next floor if a room is above there, else its own ceiling."""
+        if above is not None:
+            L = math.dist(q1, q2)
+            strip = LineString([q1, q2]).buffer(min(0.5, L / 4), cap_style=2).intersection(polys[r.id])
+            if strip.area > 0 and strip.intersection(above).area > 0.5 * strip.area:
+                return z_next
+        return room_top(r)
+
     # ---------------- walls ----------------
+    high_walls: set[str] = set()  # wall parts above a lower neighbour's roof
     for r in b.rooms:
         lv = b.level(r.level)
         below = lv.elevation < BELOW_GRADE_LEVEL
@@ -625,10 +635,23 @@ def build(b: Building) -> dict:
                     prof = [(0.0, c - a, z0 + height)]
                 else:
                     prof = _profile(LineString([q1, q2]), above_union, z_next, z_open)
+                z_high = None  # top of the part above a lower neighbour's roof
+                if o is not None and not below:
+                    mine, theirs = _own_top(r, q1, q2, above_union, z_next), _own_top(o, q1, q2, above_union, z_next)
+                    low = r if mine < theirs else o
+                    if abs(mine - theirs) > 0.01 and low.ceiling == "flat_roof":  # under an attic there is no open air
+                        prof = [(0.0, c - a, min(mine, theirs))]
+                        z_high = mine if mine > theirs else None
                 verts = _stepped_wall(q1, q2, z0, prof)
                 sid = ids(f"{r.id}_wall")
                 common = dict(id=sid, zone=r.id, room=r.id, level=r.level, kind="wall", vertices=verts,
                               azimuth=None, tilt=90.0, edge=ei, profile=prof)
+                if z_high is not None:
+                    hw = add(category="wall_exterior" if r.conditioned else "wall_garage_exterior"
+                             if r.type == "garage" else "wall_basement", boundary="outside", adjacent_zone=None,
+                             **{**common, "id": ids(f"{r.id}_wall"), "profile": [(0.0, c - a, z_high)],
+                                "vertices": _wall_verts(q1, q2, prof[0][2], z_high)})
+                    high_walls.add(hw.id)
                 if o is None:
                     if not r.conditioned:
                         cat = "wall_garage_exterior" if r.type == "garage" else "wall_basement"
@@ -803,6 +826,9 @@ def build(b: Building) -> dict:
         # triangular remainders above a sloping grade cannot host an opening
         hosts = [s for s in surfaces if s.room == r.id and s.kind == "wall" and s.category in host_cats
                  and math.dist(s.vertices[1][:2], s.vertices[2][:2]) > 0.1 and s.profile]
+        # a wall part above a lower roof takes the openings centred above that roof (clerestories), and no others
+        mid = room_z0(r) + o.sill + o.height / 2
+        hosts = [s for s in hosts if s.id not in high_walls or mid > s.vertices[1][2]]
         if o.edge is not None:
             rawp = r.raw_polygon
             if not 0 <= o.edge < len(rawp):
@@ -823,7 +849,7 @@ def build(b: Building) -> dict:
             return LineString([s.vertices[1][:2], s.vertices[2][:2]]).distance(p) if p else -LineString(
                 [s.vertices[1][:2], s.vertices[2][:2]]).length
 
-        host = min(hosts, key=dist)
+        host = min(hosts, key=lambda s: (round(dist(s), 3), s.id not in high_walls))
         if o.at is not None and dist(host) > 1.0:
             errs.append(f"opening {o.id}: 'at' point is {dist(host):.2f} m from the nearest exterior wall of "
                         f"room {r.id}; check the coordinates")
@@ -855,7 +881,9 @@ def build(b: Building) -> dict:
         zg = max(zga + (zgc - zga) * q / L for q in (a_, c_))
         if host.boundary == "outside" and bot < zg - 1e-6:
             if zg - bot > 0.02:
-                warns.append(f"opening {o.id}: sill is {zg - bot:.2f} m below the ground line of wall {host.id}; "
+                warns.append(f"opening {o.id}: sill is {zg - bot:.2f} m below the lower roof beside wall {host.id}; "
+                             "raised to the roof. Check the sill and the roof height" if host.id in high_walls else
+                             f"opening {o.id}: sill is {zg - bot:.2f} m below the ground line of wall {host.id}; "
                              "raised to the ground. Check the grade line and the sill")
             bot = zg
         (x1, y1), (x2, y2) = base.coords
