@@ -243,3 +243,67 @@ def test_per_room_stated_areas_and_below_grade_window():
     assert any("stated_rooms bs" in w for w in rep["warnings"])
     assert not any("stated_rooms liv" in w for w in rep["warnings"])
     assert any("well" in w and "below grade" in w for w in rep["warnings"])
+
+
+def _rect(x0, y0, x1, y1):
+    return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
+
+
+def test_overhang_above_open_air_does_not_pair_with_a_basement():
+    raw = box_building(levels=[{"id": "B1", "elevation": -3, "ceiling_height": 3, "floor_to_floor": 3},
+                               {"id": "L1", "elevation": 0, "ceiling_height": 5, "floor_to_floor": 5},
+                               {"id": "L2", "elevation": 5, "ceiling_height": 3}],
+                       rooms=[
+        {"id": "park", "level": "B1", "type": "garage", "ceiling": "flat_roof", "polygon": _rect(0, 0, 14, 8)},
+        {"id": "lobby", "level": "L1", "type": "room", "ceiling": "flat_roof", "polygon": _rect(0, 0, 10, 8)},
+        {"id": "up", "level": "L2", "type": "room", "ceiling": "flat_roof", "polygon": _rect(0, 0, 14, 8)}])
+    raw.pop("attic")
+    _, g = build(raw)
+    assert math.isclose(sum(s.area for s in g["surfaces"] if s.zone == "up" and s.kind == "floor"
+                            and s.boundary == "outside"), 4 * 8, rel_tol=1e-6)
+    assert all(v[2] < 0.01 for s in g["surfaces"] if s.zone == "park" for v in s.vertices)
+
+
+def test_elevated_parking_deck_over_open_air_is_exposed():
+    raw = box_building(levels=[{"id": "L1", "elevation": 0, "ceiling_height": 5, "floor_to_floor": 5},
+                               {"id": "P2", "elevation": 5, "ceiling_height": 3}],
+                       rooms=[
+        {"id": "lobby", "level": "L1", "type": "room", "ceiling": "flat_roof", "polygon": _rect(0, 0, 10, 8)},
+        {"id": "deck", "level": "P2", "type": "garage", "ceiling": "flat_roof", "polygon": _rect(0, 0, 14, 8)}])
+    raw.pop("attic")
+    _, g = build(raw)
+    assert area(g, "deck", "slab_garage") == 0
+    assert math.isclose(area(g, "deck", "floor_exposed"), 4 * 8, rel_tol=1e-6)
+
+
+def test_wall_above_a_lower_flat_roof_is_exterior():
+    raw = box_building(levels=[{"id": "L1", "elevation": 0, "ceiling_height": 6, "floor_to_floor": 6},
+                               {"id": "L2", "elevation": 6, "ceiling_height": 3}],
+                       rooms=[
+        {"id": "hall", "level": "L1", "type": "room", "ceiling": "flat_roof", "polygon": _rect(0, 0, 10, 8)},
+        {"id": "low", "level": "L1", "type": "room", "ceiling": "flat_roof", "ceiling_height": 4,
+         "polygon": _rect(10, 0, 14, 8)},
+        {"id": "up", "level": "L2", "type": "room", "ceiling": "flat_roof", "polygon": _rect(0, 0, 10, 8)}])
+    raw.pop("attic")
+    _, g = build(raw)
+    assert math.isclose(area(g, "hall", "wall_interior"), 8 * 4, rel_tol=1e-6)
+    assert math.isclose(area(g, "low", "wall_interior"), 8 * 4, rel_tol=1e-6)
+    assert math.isclose(area(g, "hall", "wall_exterior"), (10 + 10 + 8) * 6 + 8 * 2, rel_tol=1e-6)
+    assert math.isclose(area(g, "low", "wall_exterior"), (4 + 4 + 8) * 4, rel_tol=1e-6)
+
+
+@pytest.mark.parametrize("low_type", ["room", "garage"])
+def test_clerestory_above_a_lower_roof_goes_on_the_exterior_wall(low_type):
+    raw = box_building(levels=[{"id": "L1", "elevation": 0, "ceiling_height": 6}],
+                       rooms=[
+        {"id": "hall", "level": "L1", "type": "room", "ceiling": "flat_roof", "polygon": _rect(0, 0, 10, 8)},
+        {"id": "low", "level": "L1", "type": low_type, "ceiling": "flat_roof", "ceiling_height": 4,
+         "polygon": _rect(10, 0, 14, 8)}],
+                       openings=[{"id": "clere", "room": "hall", "kind": "window", "at": [10, 4], "width": 4,
+                                  "height": 1, "sill": 4.5}])
+    raw.pop("attic")
+    _, g = build(raw)
+    win = next(s for s in g["surfaces"] if s.id == "clere")
+    host = next(s for s in g["surfaces"] if s.id == win.parent)
+    assert host.category == "wall_exterior" and host.boundary == "outside"
+    assert [v[2] for v in win.vertices] == pytest.approx([5.5, 4.5, 4.5, 5.5])
