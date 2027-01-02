@@ -245,8 +245,10 @@ def _cmd_export(a):
             res["validation"] = project.validate(Path(res["epjson"]))
         if a.idf:
             res["idf"] = project.to_idf(Path(res["epjson"]))
+        if a.gbxml:
+            res["gbxml"] = project.to_gbxml(Path(res["epjson"]))
     print(json.dumps(res, indent=2, default=str))
-    failed = [res.get(k) for k in ("validation", "idf") if res.get(k) and res[k].get("ok") is not True]
+    failed = [res.get(k) for k in ("validation", "idf", "gbxml") if res.get(k) and res[k].get("ok") is not True]
     sys.exit(0 if res.get("ok") and not failed else 1)
 
 
@@ -254,6 +256,14 @@ def _cmd_to_idf(a):
     from pdfgeom import project
 
     res = project.to_idf(Path(a.epjson), Path(a.out) if a.out else None)
+    print(json.dumps(res, indent=2))
+    sys.exit(0 if res["ok"] else 1)
+
+
+def _cmd_to_gbxml(a):
+    from pdfgeom import project
+
+    res = project.to_gbxml(Path(a.epjson), Path(a.out) if a.out else None)
     print(json.dumps(res, indent=2))
     sys.exit(0 if res["ok"] else 1)
 
@@ -360,6 +370,7 @@ def main(argv=None):
                                      'EnergyPlus (default: 25.2, or auto with --idf)')
     s.add_argument("--validate", action="store_true", help="then run EnergyPlus on the file and report errors")
     s.add_argument("--idf", action="store_true", help="also save an .idf next to the .epJSON (converted by EnergyPlus)")
+    s.add_argument("--gbxml", action="store_true", help="also save the geometry as gbXML (.xml) next to the .epJSON")
     s.add_argument("--force", action="store_true", help="export despite QA errors (only after the user accepts them)")
     s.set_defaults(fn=_cmd_export)
 
@@ -367,6 +378,11 @@ def main(argv=None):
     s.add_argument("epjson")
     s.add_argument("--out", help="output .idf path (default: same name next to the .epJSON)")
     s.set_defaults(fn=_cmd_to_idf)
+
+    s = sub.add_parser("to-gbxml", help="convert the geometry of an .epJSON to gbXML, e.g. for DesignBuilder (no EnergyPlus needed)")
+    s.add_argument("epjson")
+    s.add_argument("--out", help="output path (default: same name next to the .epJSON, with .xml)")
+    s.set_defaults(fn=_cmd_to_gbxml)
 
     s = sub.add_parser("validate", help="run EnergyPlus on an .epJSON and report severe errors and warnings")
     s.add_argument("epjson")

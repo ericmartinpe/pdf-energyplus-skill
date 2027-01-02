@@ -1,4 +1,4 @@
-"""Project-level commands: init, check, export, validate, to_idf."""
+"""Project-level commands: init, check, export, validate, to_idf, to_gbxml."""
 
 from __future__ import annotations
 
@@ -12,9 +12,10 @@ import subprocess
 import sys
 import tempfile
 import time
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from . import epjson, geometry, model, pdfkit, qa
+from . import epjson, gbxml, geometry, model, pdfkit, qa
 
 DEFAULT_VERSION = "25.2"  # EnergyPlus version written to the Version object unless the user asks otherwise
 
@@ -261,3 +262,19 @@ def to_idf(path: Path, out: Path | None = None) -> dict:
     if not ok:
         res["stdout_tail"] = r.stdout[-1500:]
     return res
+
+
+def to_gbxml(path: Path, out: Path | None = None) -> dict:
+    """Convert the geometry of an .epJSON to gbXML (no EnergyPlus needed), e.g. for DesignBuilder.
+
+    The default extension is .xml: DesignBuilder does not list .gbxml files.
+    """
+    path = path.resolve()
+    out = (out or path.with_suffix(".xml")).resolve()
+    try:
+        root, rep = gbxml.build(json.loads(path.read_text(encoding="utf-8")))
+    except model.ModelError as e:
+        return {"ok": False, "gbxml": None, "errors": e.errors}
+    out.parent.mkdir(parents=True, exist_ok=True)
+    ET.ElementTree(root).write(out, encoding="utf-8", xml_declaration=True)
+    return {"ok": True, "gbxml": str(out), **rep}
