@@ -41,6 +41,7 @@ plans.pdf ──► takeoff (Claude reads the plans; tools calibrate, crop, meas
   It runs as it is with any weather file, for January 1 only: extend the run period for annual results. It has no weather, ground temperatures, schedules, loads or HVAC. Add the ones your simulation needs.
 - **Validation.** `export --validate` runs EnergyPlus on a temporary copy with a placeholder design day, so EnergyPlus checks enclosure, convexity, interzone pairs and window placement. The exported file is unchanged.
 - **IDF on request.** The model is always written as epJSON. When you save it, Claude asks whether you also want an IDF; `export --idf` (or `to-idf` later) converts the epJSON with your local EnergyPlus (`energyplus --convert-only`). EnergyPlus only converts files of its own version, so with `--idf` the file declares your installed version.
+- **gbXML on request.** `export --gbxml` (or `to-gbxml` later) writes the geometry as gbXML for programs such as DesignBuilder: spaces with closed shells, surfaces, openings, shading and the north angle. Each interzone pair becomes one shared surface. Constructions are names only, and EnergyPlus isn't needed. gbXML has no adiabatic boundary, so those surfaces are written as interior surfaces and listed in `notes`.
 
 ## Install
 
@@ -70,9 +71,10 @@ The skill's command-line tools (`uv run scripts/pdf2epjson.py <command>`, `-h` f
 | `pdf-align`, `pdf-windows` | Calibrate several sheets at once on their column grid; find the glazing drawn on the plans and compare it with the model (vector PDFs) |
 | `pdf-info`, `pdf-render`, `pdf-profile`, `pdf-vectors`, `pdf-measure` | Classify pages; gridded crops; find lines on scans; vector geometry and text; calibration with a second-axis check |
 | `check`, `overlay`, `preview-png` | QA gates, model drawn over the plans, 3D and top-view PNGs |
-| `export [--validate] [--idf] [--version 25.2\|auto]` | Write the `.epJSON` and `model3d.html`; `--idf` also saves an `.idf` |
+| `export [--validate] [--idf] [--gbxml] [--version 25.2\|auto]` | Write the `.epJSON` and `model3d.html`; `--idf` also saves an `.idf`, `--gbxml` a gbXML `.xml` |
 | `validate` | Run EnergyPlus on an `.epJSON` and report severe errors and warnings |
 | `to-idf` | Convert an `.epJSON` to `.idf` with the local EnergyPlus |
+| `to-gbxml` | Convert the geometry of an `.epJSON` to gbXML (no EnergyPlus needed) |
 
 `validate` and `to-idf` find EnergyPlus in `PDF2EPJSON_ENERGYPLUS`, on the PATH, or in the installer's default folder (`C:\EnergyPlusV*`, `/usr/local/EnergyPlus-*`, `/Applications/EnergyPlus-*`), newest version first.
 

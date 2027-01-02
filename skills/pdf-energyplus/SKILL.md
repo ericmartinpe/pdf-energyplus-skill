@@ -39,9 +39,10 @@ Each step has a gate. Don't pass a gate without meeting it.
    - Run `preview-png P` (a 3D view plus one top view per level) and look at the images yourself.
    - Show the user the 3D preview (the PNGs, or `work/model3d_preview.html` opened in their browser), the room list with areas, the area reconciliation and each drawing inconsistency with your proposed resolution.
    - **HARD STOP**: get explicit confirmation of the geometry, then record `source.geometry_confirmed` (date) and each `resolution` / `stated_notes`.
-4. **Export**: before saving, ask the user whether they also want an IDF copy. The `.epJSON` is always written; the IDF is converted from it by the user's own EnergyPlus.
+4. **Export**: before saving, ask the user whether they also want an IDF copy, or a gbXML copy for another program such as DesignBuilder. The `.epJSON` is always written; the IDF is converted from it by the user's own EnergyPlus, the gbXML by this skill.
    - epJSON only: `export P --validate`.
    - epJSON and IDF: `export P --validate --idf`. The file then declares the local EnergyPlus version, because EnergyPlus only converts files of its own version. Tell the user which version that is (`idf.energyplus_version`).
+   - gbXML: add `--gbxml` to either command. It writes `out/<project>.xml` with geometry only (zones, surfaces, openings, shading; constructions as names) and doesn't need EnergyPlus. Read `gbxml.notes` to the user, and tell them `gbxml.north_axis_deg` so they can check the orientation after the import.
    - Writes `out/<project>.epJSON` and `out/model3d.html` (the same surfaces), and `out/<project>.idf` with `--idf`.
    - `--validate` runs EnergyPlus on a temporary copy with a placeholder design day, if EnergyPlus is installed. Any `severe` error must be fixed. Explain each remaining warning to the user.
    - No EnergyPlus installed? Use the pip build: `uv run --with pyenergyplus-lbnl==25.2.0 scripts/pdf2epjson.py export P --validate`.
@@ -49,9 +50,9 @@ Each step has a gate. Don't pass a gate without meeting it.
    - Read `merged_openings` and tell the user which windows and glass doors were combined, how the glazed area changed, and any glazing types that were mixed.
    - Tell the user which rooms were split because they are not convex (`qa_warnings`), and that the cuts have the placeholder `PH open_boundary`. `sketchup_warnings` lists walls that SketchUp would still subdivide.
    - Read `notes`: openings raised above grade, partitions left adiabatic, ceilings raised to the floor above.
-   - If `idf.ok` is not true, give the user the `error`: usually EnergyPlus isn't installed or found. The `.epJSON` is still valid. If the user asks for an IDF later, run `to-idf out/<project>.epJSON`.
+   - If `idf.ok` is not true, give the user the `error`: usually EnergyPlus isn't installed or found. The `.epJSON` is still valid. If the user asks for an IDF later, run `to-idf out/<project>.epJSON`; for gbXML later, run `to-gbxml out/<project>.epJSON`.
 5. **Deliver**: give the user:
-   - the `.epJSON` path, the `.idf` path if one was saved, and `model3d.html`;
+   - the `.epJSON` path, the `.idf` and gbXML `.xml` paths if they were saved, and `model3d.html`;
    - the zone list with floor areas;
    - the placeholder constructions to replace (`constructions` in the export output);
    - what the file deliberately leaves out (SimulationControl, weather, ground temperatures, schedules, loads, HVAC), and that its run period is only January 1 until they extend it;
@@ -82,9 +83,10 @@ Each step has a gate. Don't pass a gate without meeting it.
 | `pdf-align F --pages 14,16,22-31 --origin "A,1"` | Calibrate several plan sheets at once on their column grid (vector PDFs) |
 | `pdf-windows P --sample PAGE:x0,y0,x1,y1` | Find the glazing drawn on the calibrated plans; report windows missing from `building.json` |
 | `check P`, `overlay P`, `preview-png P` | QA gates, model drawn over the plans, 3D views from four corners and top-view PNGs |
-| `export P [--out F] [--version 25.2\|auto] [--validate] [--idf] [--force]` | Write the `.epJSON` and 3D viewer; `--idf` also saves an `.idf` |
+| `export P [--out F] [--version 25.2\|auto] [--validate] [--idf] [--gbxml] [--force]` | Write the `.epJSON` and 3D viewer; `--idf` also saves an `.idf`, `--gbxml` a gbXML `.xml` |
 | `validate F.epJSON` | Run EnergyPlus on a copy and report severe errors and warnings |
 | `to-idf F.epJSON [--out F.idf]` | Convert an `.epJSON` to `.idf` with the local EnergyPlus |
+| `to-gbxml F.epJSON [--out F.xml]` | Convert the geometry of an `.epJSON` to gbXML (no EnergyPlus needed) |
 
 `validate` and `to-idf` find EnergyPlus in `PDF2EPJSON_ENERGYPLUS` (the path to `energyplus` or `energyplus.exe`), on the PATH, in the installer's default folder (`C:\EnergyPlusV*`, `/usr/local/EnergyPlus-*`, `/Applications/EnergyPlus-*`), or as the pip package `pyenergyplus-lbnl` in the running environment. Without it, the `.epJSON` export still works; say the file wasn't validated and no IDF was saved.
 
